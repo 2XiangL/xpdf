@@ -83,7 +83,12 @@ export function HomeView() {
       const document_ = await platform.openSample(sampleId);
       await openDocument(document_);
       notify('toast.opened', { title: document_.title });
-    } catch {
+    } catch (error) {
+      const details =
+        error instanceof Error
+          ? `${error.name}: ${error.message} ${(error as { details?: string }).details ?? ''}`
+          : String(error);
+      console.error('[xpdf] could not open sample', details);
       notify('toast.sampleMissing', undefined, 'error');
     }
   };

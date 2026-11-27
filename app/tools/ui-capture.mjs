@@ -13,6 +13,8 @@ const CHROME_CANDIDATES = [
 const CHROME = process.env.CHROME_PATH ?? CHROME_CANDIDATES.find((path) => existsSync(path));
 if (!CHROME) throw new Error('Chrome or Edge not found');
 const PORT = Number(process.env.XPDF_CDP_PORT ?? 9333);
+const EXTERNAL = process.env.XPDF_CDP_EXTERNAL === '1';
+const EXPECT_ERROR = process.env.XPDF_EXPECT_ERROR === '1';
 const USER_DATA_DIR = resolve('.chrome-temp-cdp');
 
 class Cdp {
@@ -116,21 +118,24 @@ async function waitForDevtools() {
 
 async function main() {
   mkdirSync(OUT_DIR, { recursive: true });
-  const chrome = spawn(
-    CHROME,
-    [
-      '--headless=new',
-      '--no-sandbox',
-      '--disable-gpu',
-      '--no-first-run',
-      '--no-default-browser-check',
-      '--disable-extensions',
-      `--remote-debugging-port=${PORT}`,
-      `--user-data-dir=${USER_DATA_DIR}`,
-      'about:blank',
-    ],
-    { stdio: 'ignore', detached: false },
-  );
+  let chrome = null;
+  if (!EXTERNAL) {
+    chrome = spawn(
+      CHROME,
+      [
+        '--headless=new',
+        '--no-sandbox',
+        '--disable-gpu',
+        '--no-first-run',
+        '--no-default-browser-check',
+        '--disable-extensions',
+        `--remote-debugging-port=${PORT}`,
+        `--user-data-dir=${USER_DATA_DIR}`,
+        'about:blank',
+      ],
+      { stdio: 'ignore', detached: false },
+    );
+  }
 
   try {
     const wsUrl = await waitForDevtools();
@@ -155,7 +160,8 @@ async function main() {
 
     await cdp.send('Page.navigate', { url: `${APP_URL}/` });
     await cdp.waitFor("document.body && document.body.innerText.includes('打开 PDF')", 20000, 'home');
-    await cdp.evaluate(`(() => {
+    const hostMode = await cdp.evaluate(`(() => {
+      if (window.xpdfHost) return 'electron';
       const preferences = {
         version: 1,
         data: {
@@ -180,8 +186,9 @@ async function main() {
       };
       window.localStorage.setItem('xpdf.preferences', JSON.stringify(preferences));
       window.location.reload();
-      return true;
+      return 'browser';
     })()`);
+    console.log('host mode:', hostMode);
     await cdp.waitFor("document.body && document.body.innerText.includes('AI 已就绪')", 20000, 'configured home');
     await sleep(700);
     await cdp.screenshot('01-home.png');
@@ -234,22 +241,33 @@ async function main() {
       'translation card',
     );
     await sleep(500);
-    await cdp.screenshot('04-translation-streaming.png');
-    await cdp.waitFor(
-      "document.querySelector('[data-testid=\"translation-card\"]')?.dataset.cardStatus === 'complete'",
-      30000,
-      'translation complete',
-    );
-    await sleep(500);
-    await cdp.screenshot('05-translation-complete.png');
+    await cdp.screenshot('04-translation-card.png');
 
-    await cdp.evaluate(`(() => {
-      const button = [...document.querySelectorAll('button')].find((element) => element.textContent.includes('固定到面板'));
-      if (button) button.click();
-      return Boolean(button);
-    })()`);
-    await sleep(800);
-    await cdp.screenshot('06-translation-pinned.png');
+    if (EXPECT_ERROR) {
+      await cdp.waitFor(
+        "document.querySelector('[data-testid=\"translation-card\"]')?.dataset.cardStatus === 'error'",
+        30000,
+        'translation error card',
+      );
+      await sleep(400);
+      await cdp.screenshot('05-translation-error.png');
+    } else {
+      await cdp.waitFor(
+        "document.querySelector('[data-testid=\"translation-card\"]')?.dataset.cardStatus === 'complete'",
+        30000,
+        'translation complete',
+      );
+      await sleep(500);
+      await cdp.screenshot('05-translation-complete.png');
+
+      await cdp.evaluate(`(() => {
+        const button = [...document.querySelectorAll('button')].find((element) => element.textContent.includes('固定到面板'));
+        if (button) button.click();
+        return Boolean(button);
+      })()`);
+      await sleep(800);
+      await cdp.screenshot('06-translation-pinned.png');
+    }
 
     await cdp.send('Page.navigate', { url: `${APP_URL}/?route=settings&tab=ai` });
     await cdp.waitFor("document.body.innerText.includes('添加配置')", 20000, 'ai settings');
@@ -283,12 +301,14 @@ async function main() {
     }
     ws.close();
   } finally {
-    chrome.kill();
-    await sleep(400);
-    try {
-      process.kill(chrome.pid);
-    } catch {
-      // already gone
+    if (chrome) {
+      chrome.kill();
+      await sleep(400);
+      try {
+        process.kill(chrome.pid);
+      } catch {
+        // already gone
+      }
     }
   }
   console.log('done');

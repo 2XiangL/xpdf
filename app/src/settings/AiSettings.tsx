@@ -375,7 +375,6 @@ function ProfileForm({
 
           <Field
             label={t('settings.ai.field.instructions')}
-            hint={t('settings.ai.keyNote')}
           >
             <textarea
               value={form.customInstructions}

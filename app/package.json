@@ -4,13 +4,19 @@
   "version": "0.1.0",
   "description": "AI-first PDF reader with select-to-translate",
   "type": "module",
+  "main": "electron/main.cjs",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
-    "samples": "node tools/make-samples.mjs"
+    "samples": "node tools/make-samples.mjs",
+    "verify:samples": "node tools/verify-samples.mjs",
+    "mock:provider": "node tools/mock-provider.mjs",
+    "capture:ui": "node tools/ui-capture.mjs",
+    "electron:start": "node tools/launch-electron.mjs .",
+    "electron:dev": "node tools/launch-electron.mjs . --dev"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

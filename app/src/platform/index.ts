@@ -1,7 +1,11 @@
 import { createBrowserPlatform } from './browser';
+import { createElectronPlatform } from './electron';
 import type { Platform } from './types';
 
 function createPlatform(): Platform {
+  if (typeof window !== 'undefined' && window.xpdfHost) {
+    return createElectronPlatform(window.xpdfHost);
+  }
   return createBrowserPlatform();
 }
 

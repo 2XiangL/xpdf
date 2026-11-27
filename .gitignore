@@ -9,8 +9,14 @@ release/
 coverage/
 .vite/
 .chrome-temp*/
+.electron-bin/
+.electron-userdata/
+.electron-test/
 .screenshots/
 *.local
 *.log
 .DS_Store
 Thumbs.db
+
+app/e*.txt
+.electron-userdata*/

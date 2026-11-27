@@ -1,6 +1,6 @@
 export type DocSource =
   | { kind: 'sample'; sampleId: string }
-  | { kind: 'file'; fileName: string };
+  | { kind: 'file'; fileName: string; path?: string };
 
 export interface OpenedDocument {
   /** Stable id for the lifetime of the app session; sample ids are stable across runs. */
@@ -148,27 +148,68 @@ export interface Platform {
   demo: DemoControls;
 }
 
+export interface OpenedDocumentPayload {
+  docId: string;
+  title: string;
+  bytes: Uint8Array;
+  fileName: string;
+  path?: string;
+}
+
+export interface StreamStartPayload {
+  requestId: string;
+  url: string;
+  headers: Record<string, string>;
+  body: string;
+  profileId: string;
+}
+
+export type StreamEvent =
+  | { requestId: string; type: 'chunk'; chunk: Uint8Array }
+  | { requestId: string; type: 'done' }
+  | { requestId: string; type: 'error'; status?: number; body?: string };
+
+export interface ModelListPayload {
+  url: string;
+  headers: Record<string, string>;
+  profileId: string;
+}
+
+export interface ModelListResult {
+  ok: boolean;
+  status: number;
+  body: string;
+}
+
+export interface ConnectionTestPayload {
+  url: string;
+  headers: Record<string, string>;
+  body: string;
+  profileId: string;
+}
+
+export interface ConnectionTestResultPayload {
+  ok: boolean;
+  status?: number;
+  body?: string;
+  latencyMs?: number;
+}
+
 export interface ElectronBridge {
-  openDocument(): Promise<{ docId: string; title: string; bytes: ArrayBuffer; fileName: string } | null>;
-  readDroppedFile(path: string): Promise<{ docId: string; title: string; bytes: ArrayBuffer; fileName: string }>;
-  reopenFile(recent: RecentDocument): Promise<{ docId: string; title: string; bytes: ArrayBuffer; fileName: string } | null>;
+  openDocument(): Promise<OpenedDocumentPayload | null>;
+  reopenFile(recent: RecentDocument): Promise<OpenedDocumentPayload | null>;
   storageGet(key: string): Promise<StoredValue<unknown> | undefined>;
   storageSet(key: string, value: StoredValue<unknown>): Promise<void>;
   storageRemove(key: string): Promise<void>;
   secretsSet(profileId: string, apiKey: string): Promise<void>;
   secretsHint(profileId: string): Promise<string | null>;
   secretsClear(profileId: string): Promise<void>;
-  streamStart(payload: { requestId: string; profile: AiProfile; messages: ChatMessage[] }): Promise<void>;
+  streamStart(payload: StreamStartPayload): Promise<void>;
   streamCancel(requestId: string): Promise<void>;
-  onStreamEvent(callback: (event: StreamEvent) => void): () => void;
-  listModels(profile: AiProfile): Promise<string[]>;
-  testConnection(profile: AiProfile): Promise<ConnectionTestResult>;
+  onStreamEvent(callback: (event: StreamEvent) => void): void;
+  listModels(payload: ModelListPayload): Promise<ModelListResult>;
+  testConnection(payload: ConnectionTestPayload): Promise<ConnectionTestResultPayload>;
   windowMinimize(): void;
   windowToggleMaximize(): void;
   windowClose(): void;
 }
-
-export type StreamEvent =
-  | { requestId: string; type: 'delta'; text: string }
-  | { requestId: string; type: 'done' }
-  | { requestId: string; type: 'error'; kind: AiErrorKind; message: string; status?: number; detail?: string };
