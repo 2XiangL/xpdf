@@ -1,0 +1,345 @@
+# Spec — AI-first PDF reader with select-to-translate (MVP)
+
+**Status:** Draft — awaiting seam confirmation and issue-tracker publication
+**Date:** 2026-11-27
+**Working title:** XPDF
+**Reference:** `docs/reference/UPDF-SPEC.md` (inspiration for the reader shell; not a compatibility target)
+**Provenance:** Settled in a four-round design interview. Decisions Q1–Q28 from that interview are embodied below; there are no open product questions outstanding.
+
+---
+
+## Problem Statement
+
+I read PDFs in a second language — papers, standards, reports. When I hit a passage I only half-understand, every option I have is bad:
+
+- Copy the text into a browser tab with ChatGPT. I lose the document, the surrounding paragraph, and the flow of reading.
+- Use a PDF app's bundled "AI translation". It only works with that vendor's endpoint, consumes their quota, and I cannot point it at the provider I already pay for.
+- Keep a separate translation tool open and re-select text constantly. Same context problem, twice the friction.
+
+What I want is the obvious thing: stay in the PDF, select a passage, and get the translation immediately — next to where I am reading — using **my** AI provider, **my** key, at **my** cost. I want to point the app at DeepSeek today and OpenAI, Anthropic, an OpenAI-compatible gateway, or a local model tomorrow, without reinstalling or waiting for a vendor to add support. And I never want the app to upload or rewrite my document: translation happens on demand, for the text I select.
+
+UPDF is the reference for how a serious desktop PDF reader is organized — home screen, tabs, sidebars, dense chrome — but I do not need a UPDF clone. The MVP must do two things well: let me configure any common AI API, and translate selected text into a floating result surface.
+
+## Solution
+
+A desktop PDF reader (Electron at MVP completion) whose interface is a clean, dense reader shell:
+
+- **Home** shows recent documents, a "continue reading" entry, whether AI is configured, and a way to open a file.
+- **Reader** opens documents in tabs, with continuous scrolling, zoom, page navigation, a thumbnails/outline sidebar, and find-in-document. Text is selectable.
+- Selecting text raises a one-action mini-toolbar. Choosing **Translate** streams a translation from the active AI profile into a card anchored at the selection. The card shows the translation (with a "show original" toggle) and can be copied or **pinned**, which turns it into a draggable, resizable panel that stays on screen while I scroll, change pages, or switch tabs.
+- **Settings** manages named AI profiles — OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, and any OpenAI-compatible endpoint, with presets (DeepSeek first) that fill in protocol and base URL, plus a model, custom instructions, model-list fetching, and a connection test. Settings also carry the default profile, target language (Simplified Chinese or English), and translation context mode (paragraph or selection only). The UI runs in Simplified Chinese by default, English optionally.
+- Nothing about the document is modified. Nothing is sent anywhere except on an explicit translate, model-fetch, or connection-test request. Only the selected text, an optional surrounding paragraph, and the document title leave the machine.
+
+The MVP is delivered in two phases, described under Implementation Decisions: a browser-rendered, fully mocked UI for design review, then the Electron shell and real provider calls around the same renderer.
+
+## User Stories
+
+**Opening, home, workspace**
+
+1. As a reader, I want to open a PDF from a file dialog, so that I can read a document I already have.
+2. As a reader, I want to drag a PDF onto the window to open it, so that opening a document takes no menu hunting.
+3. As a reader, I want to see recent documents on Home, so that resuming yesterday's reading takes one click.
+4. As a reader, I want a "continue reading" entry that reopens the last document at the page I left, so that I don't lose my place.
+5. As a reader, I want recent documents to survive app restarts, so that my workspace feels continuous.
+6. As a reader, I want non-PDF files rejected with a clear message, so that I understand what the app supports.
+7. As a reader, I want the app to open on Home when nothing is open, so that there is always a starting point.
+8. As a reader, I want to open several documents in tabs, so that I can consult one source while reading another.
+9. As a reader, I want tabs to show document titles and be closeable, so that I can manage what is open.
+10. As a reader, I want each tab to remember its page position, so that switching tabs doesn't lose my place.
+11. As a first-time user, I want an empty state that explains "select text → translate" and how to open a file, so that the product explains itself.
+
+**Reading**
+
+12. As a reader, I want continuous vertical scrolling with fit-width as the default, so that reading feels natural.
+13. As a reader, I want zoom in, zoom out, fit width, fit page, actual size and a percentage readout, so that I can inspect small text and diagrams.
+14. As a reader, I want page navigation by input, previous/next buttons and keyboard, so that I can move through long documents quickly.
+15. As a reader, I want a thumbnail sidebar, so that I can find a page visually.
+16. As a reader, I want an outline/TOC sidebar when the document has one, so that I can jump to sections.
+17. As a reader, I want find-in-document with match highlighting, match count and next/previous, so that I can locate a term.
+18. As a reader, I want the toolbar to expose only reading actions, so that the MVP doesn't promise editing features it doesn't have.
+19. As a reader, I want pages rendered lazily and cached, so that a 500-page document stays responsive.
+20. As a reader, I want my scroll position preserved while the tab stays open, so that incidental re-renders don't move me.
+
+**Selecting and translating**
+
+21. As a reader, I want a mini-toolbar with a Translate action to appear when I select text, so that translation is one click away.
+22. As a reader, I want a keyboard shortcut to translate the current selection, so that I can read and translate without the mouse.
+23. As a reader, I want no mini-toolbar for empty or non-text selections, so that the interface never nags me uselessly.
+24. As a reader, I want the translation to stream into a card anchored to my selection, so that I keep my reading position and context.
+25. As a reader, I want to stop a translation mid-stream, so that I don't spend tokens on the wrong passage.
+26. As a reader, I want the card to show which provider, model and target language produced the translation, so that I can tell where output came from.
+27. As a reader, I want to copy the translation, so that I can reuse it elsewhere.
+28. As a reader, I want a "show original" toggle, so that I can verify the translation against the exact source text.
+29. As a reader, I want to retry after an error, so that a transient failure doesn't force me to reselect the passage.
+30. As a reader, I want the card to dismiss on click-away or Escape when it is not pinned, so that it never blocks the page.
+31. As a reader, I want to pin the card into a draggable, resizable panel, so that I can keep a translation visible while scrolling, changing pages or switching tabs.
+32. As a reader, I want only one pinned panel at a time and pinning a second translation to replace the first, so that the screen does not fill with panels.
+33. As a reader, I want selecting a new passage while a translation is open to cancel the old request and translate the new selection, so that the latest action always wins.
+34. As a reader, I want an unconfigured app to show a clear "configure an AI provider" card with a link to settings, so that I know exactly how to fix it.
+35. As a reader, I want authentication, rate-limit, model-not-found, connection and timeout errors explained in the card with the right recovery action, so that I can tell a typo from an outage.
+36. As a reader, I want an over-long selection rejected with a clear limit message, so that I understand why translation didn't start.
+37. As a reader, I want a selection that spans pages to be handled predictably, so that I don't get a broken card.
+38. As a reader, I want a "selection only, no surrounding paragraph" context mode, so that I control what leaves my machine for confidential documents.
+39. As a reader, I want the configured target language respected and reflected, so that I can switch between Chinese and English output.
+40. As a reader, I want per-profile custom instructions honored, so that I can keep technical terms in English or set a tone.
+41. As a reader, I want translations to never modify the PDF, so that the document is untouched by reading it.
+
+**AI configuration**
+
+42. As a user, I want to create named AI profiles, so that I can keep e.g. DeepSeek, OpenAI and a local model side by side.
+43. As a user, I want provider presets (DeepSeek, OpenAI, Anthropic, Qwen, Kimi, Zhipu GLM, Gemini-via-OpenAI-compatible, OpenRouter, Ollama, LM Studio) that fill in protocol and base URL, so that setup is fast and typo-free.
+44. As a user, I want to choose the wire protocol independently of the preset (Chat Completions, Responses, Anthropic Messages), so that gateways emulating a different API still work.
+45. As a user, I want a custom OpenAI-compatible mode with a base URL and model name, so that providers not on the list still work.
+46. As a user, I want to type a model name by hand, so that I am never blocked when a provider's model list is unavailable.
+47. As a user, I want to fetch the provider's model list, so that I can pick a valid model instead of guessing.
+48. As a user, I want a Test Connection button with clear success/failure and latency, so that I can verify a profile before relying on it.
+49. As a user, I want the API key field to be write-only and masked after saving, so that it doesn't leak to onlookers or screenshots.
+50. As a user, I want API keys stored with OS-level protection, so that a stolen settings file doesn't expose them.
+51. As a user, I want per-profile custom instructions, so that translation style and terminology are predictable.
+52. As a user, I want to choose the active/default profile, so that Translate always knows what to use.
+53. As a user, I want to set the default target language, so that translation works without per-card configuration.
+54. As a user, I want to set the translation context mode, so that I can choose quality over privacy or vice versa.
+55. As a user, I want to switch the UI language between Simplified Chinese and English, so that I can read the app in my language.
+56. As a user, I want settings to persist between launches, so that I configure once.
+57. As a user, I want an About screen with version and provider surface, so that I can report issues accurately.
+
+**Privacy, trust, review**
+
+58. As a user, I want no network requests except explicit translate, model-fetch or connection-test actions, so that merely reading a document leaks nothing.
+59. As a user, I want no telemetry and no cloud sync, so that my reading and translation usage stays local.
+60. As a reviewer, I want deterministic mock translations and a way to force success, slow, auth-error and rate-limit states, so that every UI state can be reviewed reproducibly.
+61. As a reviewer, I want the UI to run in a browser before Electron exists, so that design review does not require packaging.
+
+## Implementation Decisions
+
+### Delivery phases
+
+The MVP ships in two phases; the renderer is written once.
+
+- **Phase 1 — UI review build.** Browser-only Vite application. Real PDF rendering via PDF.js, deterministic mocked AI. No network calls, no real keys, no Electron. All MVP screens and edge states are clickable. Reviewed via a dev-server URL plus screenshots of every surface and state.
+- **Phase 2 — MVP completion.** The same renderer wrapped in an Electron shell. Provider calls move into the main process; keys move into OS secure storage; the platform adapter gains its Electron implementation. Acceptance is an end-to-end translation against a real DeepSeek endpoint using a key entered through the settings UI.
+
+### Shell and navigation
+
+- Home is the default route when no document is open; opening a document creates a tab in the Reader route.
+- Home content: "continue reading" card, recent documents (with thumbnail, title, last page, last-opened time), open-file action and drop target, AI status card (configured provider + target language, or a setup call to action), settings entry.
+- Tabs: title, page position, close affordance; no unsaved state (documents are read-only). Recents and per-tab page position persist in settings; translation data never persists.
+- The phase-1 mock renders inside fake desktop window chrome at roughly 1280×800, with a 1200×760 minimum, so review reflects a desktop app. Phase 2 uses a frameless custom title bar that matches the approved mock; window controls go through IPC.
+
+### Reader
+
+- PDF.js renders pages to canvas; the text layer is always on so selection is real.
+- Default layout: continuous vertical scroll, fit width. Zoom range 50%–400% plus fit width / fit page / actual size.
+- Page navigation: current-page input, previous/next, keyboard page movement.
+- Sidebar tabs: Thumbnails, Outline (hidden when the PDF has no outline). No comments/annotations sidebar — those features don't exist in the MVP.
+- Find-in-document uses PDF.js's find support: highlight all matches, match count, next/previous, Escape to clear.
+- Page rendering is lazy with an LRU cache of rendered bitmaps; scroll position is preserved per tab.
+- Read-only: no editing, no annotations, no PDF writing, no forms, no print.
+
+### Selection and translation interaction
+
+- A selection produces a mini-toolbar with one action (Translate) plus a keyboard shortcut. The mini-toolbar is suppressed for empty selections and selections without text.
+- The mini-toolbar anchors just above the selection (below if there is no room), clamped to the viewport. It dismisses on click-away, Escape, or scroll.
+- Triggering translate builds a translation input from: the selected text, the enclosing paragraph as context (in paragraph mode), the document title, the active profile, the target language, and the profile's custom instructions.
+- One translation request may be in flight globally. A new selection aborts the previous request and re-anchors the card.
+- The card is anchored to the selection rects; it prefers below, flips above when needed, and is clamped to the viewport. The card has a max height (~40% of the viewport) and scrolls internally as text streams.
+- The card shows: the translation (streaming with a caret), a footer with provider/model/target-language label, and actions Copy, Show original, Retry (error state only), Stop (streaming only), Pin.
+- "Show original" expands the exact selected source text inside the card; default is off (translation only).
+- Pinning converts the card into a floating panel inside the app window: draggable, resizable, remembering position/size for the session. A pinned panel survives scrolling, page changes, tab switches, and closing the source tab. One pinned panel at a time; pinning a new translation replaces the previous panel.
+- Unpinning is available only when the source selection is still on the current page and in view; it returns the card to anchored mode. Otherwise the panel can only be closed.
+- Click-away and Escape dismiss an anchored card. They never dismiss a pinned panel.
+- Cross-page selections are allowed but use selection text only: no paragraph context is sent, and the card anchors at the first visible selection rect on the current page.
+- No underline markers, no highlights, no annotations, and no translation history exist in the MVP. When the card closes, that translation is gone. The pinned panel is the only persistent surface, and only for the session.
+- Copy copies the translation text and shows a toast confirmation.
+- The mini-toolbar and card never appear for selections in UI chrome, sidebar, or settings.
+
+### Translation card state machine
+
+One card exists at a time (anchored or pinned). States:
+
+| State | Entered when | What the user sees | Exits |
+|---|---|---|---|
+| hidden | no active translation | nothing | selection → requesting |
+| requesting | translate triggered, no bytes yet | source excerpt or placeholder, spinner, Cancel | first delta → streaming; error → error; cancel → hidden |
+| streaming | deltas arriving | growing text, caret, Stop | completion → complete; error → error; cancel → hidden |
+| complete | stream ended | full translation, Copy, Show original, Pin | new selection → requesting; dismiss → hidden |
+| error | provider/network/limit failure | localized message, details, Retry, Open settings when config-related | Retry → requesting; dismiss → hidden |
+| pinned | pin pressed in any state | floating panel with same content and actions | close → hidden; replacement pin → pinned (new content) |
+
+- Requesting/streaming/complete/error all render the same content container, so pinning mid-stream keeps the live stream.
+- Starting a new translation while one is active aborts the old request; no confirmation.
+- Closing the last document or exiting the app destroys an anchored or pinned card (translations are session-only).
+
+### AI profiles, providers and protocols
+
+A profile is the unit of configuration: display name, preset, protocol, base URL, API key, model, custom instructions, timestamps, and a default flag chosen at the settings level.
+
+Supported protocols:
+
+- **OpenAI Chat Completions** — POST chat-completions endpoint, streamed server-sent events, content deltas under choices.
+- **OpenAI Responses** — POST responses endpoint, streamed events, text deltas under response output-text events.
+- **Anthropic Messages** — POST messages endpoint, `x-api-key` and version headers, streamed content-block deltas with text.
+
+Any profile can use the OpenAI-compatible mode: the Chat Completions protocol with a custom base URL, which covers DeepSeek, Qwen/DashScope, Moonshot Kimi, Zhipu GLM, OpenRouter, Ollama, LM Studio, Gemini's OpenAI-compatible endpoint, and most gateways.
+
+Presets (ordered, DeepSeek first for the first live test) pre-fill protocol and base URL and suggest a model name: DeepSeek, OpenAI (Chat Completions), OpenAI (Responses), Anthropic, Google Gemini (OpenAI-compatible), Qwen/DashScope, Moonshot Kimi, Zhipu GLM, OpenRouter, Ollama, LM Studio, Custom OpenAI-compatible. A preset is only a starting point: every field remains editable and the protocol is independent of the preset.
+
+Settings-level defaults: active profile, target language (Simplified Chinese or English), context mode (paragraph or selection only). No temperature, token limits, proxy, custom headers, or advanced sampling controls in the MVP; those are set internally to translation-safe defaults. Per-profile custom instructions are supported and appended to the system prompt.
+
+API keys: write-only in the UI. After saving, the field shows a masked hint (last four characters). Phase 1 accepts any value, keeps it in session storage only (reload-safe, tab-close-lossy) and never persists it; phase 2 stores keys encrypted with the OS credential store and the renderer never receives them back after saving.
+
+Model list fetching is an explicit action: OpenAI-compatible and Anthropic profiles expose a picker populated from the provider's model endpoint; failures degrade silently to manual entry. Test Connection is an explicit action that performs a minimal translation request and reports success with first-token latency, or the mapped error.
+
+### Prompt and input contract
+
+- The system prompt establishes: translate into the configured target language; output only the translation with paragraph breaks preserved; no explanations, notes, prefixes or quotation marks; if the text is already in the target language, return it unchanged; then the profile's custom instructions verbatim.
+- The user message contains: document title (as context, clearly labelled not to be translated), the surrounding paragraph when context mode is paragraph (clearly labelled as context), and the selected text marked as the only text to translate.
+- No conversation history is sent; each translation is a single request. No document-level or page-level context is ever sent in the MVP.
+- Cross-page selections send selection text only, with no paragraph context.
+- The request is non-interactive and non-streamed only where a provider requires otherwise; the transport contract is streaming-first.
+
+### Limits
+
+- Selection: 4,000 characters. Longer selections fail fast with a localized limit message and no request.
+- Context paragraph: 2,000 characters (truncated at a sentence boundary).
+- Idle timeout: 30 seconds without data; overall request timeout: 120 seconds.
+- Model-list fetch: 15 seconds. Connection test: 20 seconds.
+- One in-flight translation globally; one pinned panel globally.
+- No automatic retries (cost control); the user retries explicitly.
+
+### Errors
+
+Every failure maps to a user-facing category with a stable message and a recovery action:
+
+- **Not configured** — no active profile, no key, or no model: message + Open settings.
+- **Authentication** — 401/403: invalid key or insufficient permission: Open settings.
+- **Model unavailable** — 404/400 model errors: message + Open settings.
+- **Rate limited** — 429: message + Retry.
+- **Provider error** — 5xx: message + Retry.
+- **Connection** — network failure or timeout: message + Retry.
+- **Payload/limit** — 413 or request too large: message, no retry.
+- **Protocol** — unparseable stream or empty response: message + Retry.
+- **Cancelled** — user stop or superseding selection: silent, no card error state.
+
+Provider error text is shown in a collapsible details area (truncated), not translated.
+
+### Security and secrets
+
+- The renderer never holds a saved key in phase 2; translate, test and model-fetch requests are executed in the main process using keys read from secure storage.
+- API base URLs must be https, with an explicit localhost exception for local model servers.
+- Electron configuration: context isolation on, Node integration off, sandboxed renderer, restrictive CSP, no remote content loaded beyond the app itself. PDFs are parsed locally by PDF.js.
+- No telemetry, analytics, crash reporting, cloud sync, or auto-update in the MVP.
+- Network traffic occurs only on explicit translate / model-fetch / connection-test actions.
+
+### Platform seam and Electron architecture
+
+The renderer talks to the host only through one platform adapter:
+
+- **open/pick PDF** — phase 1 uses the browser file picker and drag-and-drop; phase 2 uses the native dialog plus dropped-file paths.
+- **settings and recents storage** — phase 1 browser storage; phase 2 a JSON store in the user data directory.
+- **secrets** — phase 1 session-only mock; phase 2 OS credential protection through the main process.
+- **transport** — phase 1 fixture-driven mock transport; phase 2 an IPC-backed transport whose main-process implementation performs the HTTP request and streams decoded chunks back, with cancellation.
+- **window controls** — no-ops in phase 1; frameless-window controls in phase 2.
+
+Provider protocol logic (request mapping and stream parsing) lives above the transport and is environment-agnostic, so both phases share it.
+
+Electron IPC surface is intentionally narrow: stream start (returns a request id), stream events (delta, done, error), cancel, test connection, list models, settings read/write, open document dialog, window controls. Request ids correlate streams so cancellation is exact.
+
+### Persistence
+
+- Persisted in phase 2: settings (profiles without keys, active profile, target language, context mode, UI language), recents (file path, display title, last page, last-opened timestamp), window geometry.
+- Not persisted, ever: selected text, translations, pinned panels, request metadata, provider responses.
+- Phase 1 mirrors settings and recents in browser storage so review survives reloads; mock API keys live in session storage only.
+- Storage schema carries a version field for future migration.
+
+### Localization and visual language
+
+- UI strings exist in Simplified Chinese (default) and English. Translation target language is a separate setting and does not follow the UI language automatically; changing the UI language never changes the target language.
+- Provider content (model names, error text, translations) is never localized.
+- Visual language: modern clean desktop with UPDF's information architecture and density but an original treatment — neutral gray surfaces, a single blue accent, 8px spacing grid, compact 32–36px toolbars, hairline borders, restrained shadows. Light theme only in the MVP; colors are expressed as design tokens so a dark theme can be added later without restructuring.
+- Icons: one consistent line-icon set.
+- Typography: system UI font stack for chrome; PDF content rendered as authored.
+
+### Accessibility
+
+- Translate is reachable by keyboard from the selection; the card is non-modal, labelled, and closable with Escape.
+- Focus is moved into the card on open and returned to the document on dismiss.
+- Streaming text is not announced token-by-token; state changes (start, complete, error) are announced politely.
+- All actions are keyboard-reachable with visible focus. Contrast meets AA against the light theme.
+
+### Module map (responsibilities, not paths)
+
+- **shell** — routes (Home, Reader, Settings), tab strip, window chrome, global toasts.
+- **reader** — PDF document loading, page rendering, text layer, thumbnails, outline, find, zoom/scroll state.
+- **selection** — extracts text, page, rects and the enclosing paragraph from PDF.js text items; positions the mini-toolbar; decides cross-page behavior.
+- **translation** — builds translation input, runs the request through the active provider and transport, aggregates streamed deltas, maps errors, exposes the card state machine as a pure reducer.
+- **providers** — presets, protocol request mapping, stream parsing, model-list capability, error classification.
+- **settings** — profile CRUD and validation, defaults (active profile, target language, context mode), persistence through the platform.
+- **platform** — the single host boundary described above, with a browser implementation (phase 1) and an Electron implementation (phase 2).
+- **i18n** — message catalogs (Chinese default, English), locale-aware formatting.
+- **mock** — bundled sample documents, fixture SSE streams, canned model lists, demo state control (success, slow, auth error, rate limit).
+
+### Mock mode (phase 1)
+
+- Bundled sample PDFs: two or three documents with selectable text, at least one English and one Chinese, including a long document to exercise lazy rendering and a document with an outline.
+- The mock transport replays recorded SSE fixtures through the real protocol parsers, with configurable chunking, so the same code path that will run live is exercised in review.
+- A phase-1-only demo control (in Settings or a dev panel) forces: normal stream, slow stream, auth error, rate limit, network error, empty response.
+- Mock model lists per preset; mock connection test with latency.
+- No network calls of any kind in phase 1.
+
+### Review artifact and acceptance
+
+- Phase 1 review inventory: Home (populated and empty), Reader (single and multiple tabs, sidebar tabs, find), selection + mini-toolbar, card (requesting, streaming, complete, error, pinned floating), Settings (AI profile list, add/edit with presets, model picker, test connection; General: language, target language, context mode; About), plus edge states (no provider configured, over-long selection, cross-page selection, no outline).
+- Delivery for review: a running dev server URL plus screenshots of each inventory item and state.
+- Phase 2 acceptance: with a real DeepSeek key entered in Settings, selecting text in a real PDF and pressing Translate streams an accurate Chinese or English translation into the card, with cancellation, error recovery and pinning all working.
+
+## Testing Decisions
+
+A good test here exercises **external behavior at a seam** with deterministic inputs: given a profile, a selection and a scripted provider response, assert what the user-observable stream and error classification become. Tests do not assert internal structure, component markup, CSS, or implementation call sequences; no snapshot tests of UI; no mocking of our own modules — only the transport is faked.
+
+Two seams, both proposed; no others.
+
+1. **Translation seam (primary and highest).** The translation service accepts a profile, settings, document title and selection information, and produces a stream of translation events (delta, complete, error-cancelled). Below it sits a transport abstraction that yields decoded provider bytes. Tests drive the service with a fake transport replaying fixture SSE streams, covering: request mapping for each protocol, prompt content for paragraph vs selection-only context, delta accumulation, arbitrary chunk boundaries (including events split across chunks), cancellation, empty responses, and each error category. Selection-to-paragraph extraction is covered through this seam by feeding fixture text items, since it determines what is sent.
+
+2. **Platform contract seam.** A behavioral contract suite runs against any platform implementation: settings and recents round-trip and version, open-document returns bytes and a display title, secrets are write-only (never readable back), transport starts/streams/cancels. Phase 1's browser implementation must pass it; phase 2's Electron implementation must pass the same suite unchanged. This is what makes the phase-1 review build a genuine rehearsal rather than a throwaway.
+
+Modules tested: translation service and protocol adapters (seam 1); platform implementations (seam 2). Not automatically tested: React components, layout, drag/resize interactions, visual states — these are covered by the phase-1 review inventory.
+
+Prior art: none — this is a greenfield codebase with no test conventions yet. Vitest is the runner; fixtures are sanitized, hand-authored SSE transcripts per protocol. The contract-suite pattern for the platform seam is the only structural convention worth establishing now.
+
+Manual verification for phase 2: a smoke script against a real DeepSeek profile (user-supplied key entered in the UI, never committed), verifying stream, cancel, error recovery and pinned-panel persistence within the session.
+
+## Out of Scope
+
+- Whole-page, whole-section, or whole-document translation; bilingual layout modes.
+- AI chat, summarize, explain, rewrite, semantic search, mind maps, auto-bookmarks, AI page organization.
+- Annotations, highlights, underline markers, comments, text/image editing, forms, signatures, redaction, printing, OCR, conversion, page organization, compare, scanning, portfolios, fapiao.
+- Translation history, markers, persistence of any translation or selected text; search/export of translations.
+- Cloud storage, accounts, sync, sharing, subscriptions, licensing, payments.
+- A separate always-on-top OS window for translations (post-MVP; the pinned in-app panel is the MVP surface).
+- Multi-window support, session restore of documents beyond recents, auto-update.
+- Dark theme, UI languages beyond Simplified Chinese and English, translation targets beyond Chinese and English.
+- Mobile/narrow-window layouts, touch interaction.
+- Proxy configuration, custom HTTP headers, temperature/token/sampling controls, function calling, image input, model-side tools.
+- Telemetry, analytics, crash reporting.
+- Any PDF write path: the document is never modified.
+
+## Further Notes
+
+**Vocabulary.** *Profile* — one named AI endpoint configuration. *Preset* — a starting point that fills protocol and base URL for a known provider. *Protocol* — the wire format (Chat Completions, Responses, Anthropic Messages). *Context mode* — whether the enclosing paragraph is sent alongside the selection. *Card* — the anchored translation surface. *Pinned panel* — the detached, floating translation surface. *Selection* — the text and geometry the user highlighted.
+
+**Why two phases.** The design is the risky part; the network is comparatively mechanical. Phase 1 makes every UI decision reviewable with zero keys and zero network, and forces the platform seam to exist before Electron can hide it. Phase 2 then swaps implementations rather than inventing architecture.
+
+**Why the pinned panel is not an OS window.** An in-app panel covers the actual need (keep a translation visible next to the text) with a fraction of the complexity (no cross-window state, focus, or positioning rules). The card content is a self-contained component, so promoting a pinned panel to a real always-on-top window later is additive.
+
+**Known risks.**
+- PDF.js selection geometry under zoom/rotation and cross-page selections; anchor placement must be tested with real documents.
+- Paragraph extraction from text items is heuristic; it only affects context quality, never correctness of the translated selection.
+- Provider quirks: Responses event names, Anthropic's required max-tokens and version headers, SSE keep-alives and events split across chunks — all covered by fixtures.
+- Cancellation must be honored end to end, or users pay for abandoned requests.
+- Keys and secrets: phase 2 must keep keys out of the renderer, the settings file and logs.
+- The mock demo control must not leak into the production build.
+
+**Process note.** The project has no issue tracker, remote, triage labels or tracker configuration yet. The spec cannot be published or labeled `ready-for-agent` until the project's tracker and triage vocabulary are set up (the setup skill provides both). Until then this document is the working source of truth.
+
+**Reference.** The reverse-engineered UPDF specification informs the reader shell's information architecture (Home, tabs, sidebar tools, settings categories) and the shape of the AI surfaces. It is not a compatibility target; we deliberately diverge on persistence (no history), annotations (none), and translation surface (in-app pinned panel).

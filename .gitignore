@@ -1,0 +1,14 @@
+.dsh/
+docs/reference/
+
+node_modules/
+.pnpm-store/
+dist/
+dist-electron/
+release/
+coverage/
+.vite/
+*.local
+*.log
+.DS_Store
+Thumbs.db
