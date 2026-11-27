@@ -158,12 +158,18 @@ function isValidEndpoint(urlString) {
   }
 }
 
-async function injectKey(headers, profileId) {
+async function injectKey(headers, profileId, allowEmptyKey = false) {
   const key = await readApiKey(profileId);
-  if (!key) throw new Error('NO_KEY');
+  if (!key && !allowEmptyKey) throw new Error('NO_KEY');
   const result = {};
   for (const [name, value] of Object.entries(headers ?? {})) {
-    result[name] = String(value).split(KEY_PLACEHOLDER).join(key);
+    const text = String(value);
+    if (!text.includes(KEY_PLACEHOLDER)) {
+      result[name] = text;
+      continue;
+    }
+    if (!key) continue;
+    result[name] = text.split(KEY_PLACEHOLDER).join(key);
   }
   return result;
 }
@@ -181,7 +187,16 @@ function registerProtocol() {
       if (!existsSync(target)) {
         return new Response('Not found', { status: 404 });
       }
-      return net.fetch(pathToFileURL(target).toString());
+      const upstream = await net.fetch(pathToFileURL(target).toString());
+      const headers = new Headers(upstream.headers);
+      headers.set(
+        'content-security-policy',
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; worker-src 'self' blob:; child-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'",
+      );
+      return new Response(upstream.body, {
+        status: upstream.status,
+        headers,
+      });
     } catch (error) {
       return new Response(String(error), { status: 500 });
     }
@@ -316,7 +331,7 @@ function registerIpc() {
   ipcMain.on('window:close', () => mainWindow?.close());
 
   ipcMain.handle('ai:start', async (event, payload) => {
-    const { requestId, url, headers, body, profileId } = payload ?? {};
+    const { requestId, url, headers, body, profileId, allowEmptyKey } = payload ?? {};
     const sender = event.sender;
     if (!requestId || typeof url !== 'string') return;
     if (!isValidEndpoint(url)) {
@@ -330,7 +345,7 @@ function registerIpc() {
     }
     let authHeaders;
     try {
-      authHeaders = await injectKey(headers, profileId);
+      authHeaders = await injectKey(headers, profileId, allowEmptyKey);
     } catch {
       sendStreamEvent(sender, {
         requestId,
@@ -399,13 +414,13 @@ function registerIpc() {
   });
 
   ipcMain.handle('ai:listModels', async (_event, payload) => {
-    const { url, headers, profileId } = payload ?? {};
+    const { url, headers, profileId, allowEmptyKey } = payload ?? {};
     if (!isValidEndpoint(url)) {
       return { ok: false, status: 400, body: 'Invalid provider endpoint URL' };
     }
     let authHeaders;
     try {
-      authHeaders = await injectKey(headers, profileId);
+      authHeaders = await injectKey(headers, profileId, allowEmptyKey);
     } catch {
       return { ok: false, status: 401, body: 'No API key is stored for this provider' };
     }
@@ -423,13 +438,13 @@ function registerIpc() {
   });
 
   ipcMain.handle('ai:test', async (_event, payload) => {
-    const { url, headers, body, profileId } = payload ?? {};
+    const { url, headers, body, profileId, allowEmptyKey } = payload ?? {};
     if (!isValidEndpoint(url)) {
       return { ok: false, status: 400, body: 'Invalid provider endpoint URL' };
     }
     let authHeaders;
     try {
-      authHeaders = await injectKey(headers, profileId);
+      authHeaders = await injectKey(headers, profileId, allowEmptyKey);
     } catch {
       return { ok: false, status: 401, body: 'No API key is stored for this provider' };
     }
@@ -472,5 +487,6 @@ app.whenReady().then(() => {
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
+
 
 

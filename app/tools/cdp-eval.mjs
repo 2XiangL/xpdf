@@ -28,6 +28,11 @@ ws.addEventListener('message', (event) => {
     message.error ? entry.reject(new Error(message.error.message)) : entry.resolve(message.result);
     return;
   }
+  if (message.method === 'Log.entryAdded') {
+    consoleLines.push(
+      `[log:${message.params.entry?.level ?? 'info'}] ${message.params.entry?.text ?? ''}`,
+    );
+  }
   if (message.method === 'Runtime.consoleAPICalled') {
     consoleLines.push(
       `[${message.params.type}] ` +
@@ -60,6 +65,7 @@ async function evaluate(expression) {
 }
 
 await send('Runtime.enable');
+await send('Log.enable');
 const steps = JSON.parse(process.argv[2] ?? '[]');
 for (const step of steps) {
   if (typeof step === 'string') {

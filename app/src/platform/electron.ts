@@ -18,6 +18,7 @@ import type {
 import { AiError } from './types';
 import { mapHttpError, NetworkError } from '@/providers/errors';
 import { adapterFor } from '@/providers/protocols';
+import { presetById } from '@/providers/presets';
 import { getDocumentBytes, hasIndexedDb, putDocumentBytes } from './idb';
 import { SAMPLE_DOCUMENTS } from './samples';
 
@@ -151,6 +152,7 @@ function createElectronAiClient(host: ElectronBridge): AiClient {
           headers: built.headers,
           body: built.body ?? '',
           profileId: request.profile.id,
+          allowEmptyKey: presetById(request.profile.presetId)?.keyOptional ?? false,
         });
         for await (const delta of adapter.parseDeltas(queue.iterate())) {
           if (request.signal.aborted) {
@@ -171,6 +173,7 @@ function createElectronAiClient(host: ElectronBridge): AiClient {
         url: request.url,
         headers: request.headers,
         profileId: profile.id,
+        allowEmptyKey: presetById(profile.presetId)?.keyOptional ?? false,
       });
       if (!result.ok) throw toError(result.status, result.body);
       try {
@@ -191,6 +194,7 @@ function createElectronAiClient(host: ElectronBridge): AiClient {
         headers: request.headers,
         body: request.body ?? '',
         profileId: profile.id,
+        allowEmptyKey: presetById(profile.presetId)?.keyOptional ?? false,
       });
       if (!result.ok) throw toError(result.status, result.body);
       return {

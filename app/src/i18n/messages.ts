@@ -20,6 +20,7 @@ export const zhCN: Messages = {
   'home.ai.notReady': '尚未配置 AI 服务',
   'home.ai.configure': '去配置',
   'home.ai.profile': '{name} · {model}',
+  'home.ai.desktop': '桌面版：请求由主进程发出，API Key 受系统保护。',
   'home.page': '第 {page} 页',
   'home.time.justNow': '刚刚',
   'home.time.minutes': '{n} 分钟前',
@@ -167,6 +168,7 @@ export const zhCN: Messages = {
   'settings.about.product': 'XPDF',
   'settings.about.description': 'AI 优先的 PDF 阅读器，聚焦选中文本的即时翻译。',
   'settings.about.phase': '当前为第一期 UI 预览版：AI 响应由本地模拟数据生成。',
+  'settings.about.desktop': '桌面版：AI 请求在主进程执行，密钥由系统保护。',
   'settings.about.reference': '界面结构参考 UPDF，但并非兼容目标。',
 
   'common.cancel': '取消',
@@ -207,6 +209,7 @@ export const en: Messages = {
   'home.ai.notReady': 'No AI provider configured',
   'home.ai.configure': 'Configure',
   'home.ai.profile': '{name} · {model}',
+  'home.ai.desktop': 'Desktop build: requests run in the main process; API keys are protected by the OS.',
   'home.page': 'page {page}',
   'home.time.justNow': 'just now',
   'home.time.minutes': '{n} min ago',
@@ -354,6 +357,7 @@ export const en: Messages = {
   'settings.about.product': 'XPDF',
   'settings.about.description': 'An AI-first PDF reader focused on translating the text you select.',
   'settings.about.phase': 'Phase 1 UI preview: AI responses are generated from local mock data.',
+  'settings.about.desktop': 'Desktop build: AI requests run in the main process and keys are protected by the OS.',
   'settings.about.reference': 'Shell inspired by UPDF; not a compatibility target.',
 
   'common.cancel': 'Cancel',
@@ -373,3 +377,4 @@ export const en: Messages = {
   'toast.copyFailed': 'Copy failed',
   'toast.demo': 'Development mode: AI responses are simulated',
 };
+

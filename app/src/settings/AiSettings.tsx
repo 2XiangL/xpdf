@@ -14,6 +14,7 @@ import type { AiProfile, ProviderProtocol } from '@/platform/types';
 import { useT, type TFunction } from '@/i18n';
 import { notify } from '@/app/notify';
 import { normalizeTranslationError } from '@/translation/service';
+import { TimeoutError } from '@/providers/errors';
 import { PROTOCOL_OPTIONS, PROVIDER_PRESETS, presetById } from '@/providers/presets';
 import { Button, Field, Select, TextInput } from '@/ui/controls';
 import { createProfile, useSettingsStore } from './store';
@@ -24,6 +25,22 @@ function describeError(error: unknown, t: TFunction): string {
     new AbortController().signal,
   );
   return t(`error.${normalized.kind}`);
+}
+
+function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new TimeoutError(message)), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
 }
 
 function protocolLabel(t: TFunction, protocol: ProviderProtocol): string {
@@ -190,7 +207,13 @@ function ProfileForm({
     setTestFailure(null);
     setTestSuccess(null);
     try {
-      const list = await withDraftKey(() => platform.ai.listModels(draftProfile()));
+      const list = await withDraftKey(() =>
+        withTimeout(
+          platform.ai.listModels(draftProfile()),
+          15_000,
+          'Model list request timed out',
+        ),
+      );
       setModels(list);
       if (list.length > 0 && !list.includes(form.model)) {
         patch({ model: list[0] ?? form.model });
@@ -209,7 +232,11 @@ function ProfileForm({
     setTestSuccess(null);
     try {
       const result = await withDraftKey(() =>
-        platform.ai.testConnection(draftProfile()),
+        withTimeout(
+          platform.ai.testConnection(draftProfile()),
+          20_000,
+          'Connection test timed out',
+        ),
       );
       setTestSuccess(
         t('settings.ai.testOk', {

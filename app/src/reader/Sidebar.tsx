@@ -187,6 +187,7 @@ export function Sidebar({
   }, [document]);
 
   const hasOutline = (outline?.length ?? 0) > 0;
+  const activeTab = tab === 'outline' && hasOutline ? 'outline' : 'thumbnails';
 
   return (
     <aside className="flex h-full w-56 shrink-0 flex-col border-r border-line bg-surface">
@@ -194,24 +195,26 @@ export function Sidebar({
         <button
           type="button"
           className={`rounded-sm px-2 py-1 text-[11.5px] ${
-            tab === 'thumbnails' ? 'bg-accent-soft text-accent' : 'text-ink-2 hover:bg-surface-2'
+            activeTab === 'thumbnails' ? 'bg-accent-soft text-accent' : 'text-ink-2 hover:bg-surface-2'
           }`}
           onClick={() => setTab('thumbnails')}
         >
           {t('reader.sidebar.thumbnails')}
         </button>
-        <button
-          type="button"
-          className={`rounded-sm px-2 py-1 text-[11.5px] ${
-            tab === 'outline' ? 'bg-accent-soft text-accent' : 'text-ink-2 hover:bg-surface-2'
-          }`}
-          onClick={() => setTab('outline')}
-        >
-          {t('reader.sidebar.outline')}
-        </button>
+        {hasOutline ? (
+          <button
+            type="button"
+            className={`rounded-sm px-2 py-1 text-[11.5px] ${
+              activeTab === 'outline' ? 'bg-accent-soft text-accent' : 'text-ink-2 hover:bg-surface-2'
+            }`}
+            onClick={() => setTab('outline')}
+          >
+            {t('reader.sidebar.outline')}
+          </button>
+        ) : null}
       </div>
       <div className="min-h-0 flex-1 overflow-auto p-1.5">
-        {tab === 'thumbnails' ? (
+        {activeTab === 'thumbnails' ? (
           <div className="flex flex-col gap-1">
             {Array.from({ length: document.numPages }, (_, index) => (
               <Thumbnail

@@ -257,7 +257,9 @@ export function HomeView() {
             >
               {activeProfile ? t('common.settings') : t('home.ai.configure')}
             </button>
-            <p className="mt-2 text-[10.5px] text-ink-3">{t('toast.demo')}</p>
+            <p className="mt-2 text-[10.5px] text-ink-3">
+              {platform.demo.available ? t('toast.demo') : t('home.ai.desktop')}
+            </p>
           </div>
 
           <div className="rounded-md border border-line bg-surface p-3">

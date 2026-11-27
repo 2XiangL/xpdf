@@ -174,11 +174,7 @@ export const useTranslationStore = create<TranslationState>((set, get) => ({
   stop: () => {
     activeController?.abort();
     activeController = null;
-    set((state) => {
-      if (!state.card) return state;
-      if (!state.card.text) return { card: null };
-      return { card: { ...state.card, status: 'complete' } };
-    });
+    set({ card: null });
   },
 
   retry: () => {

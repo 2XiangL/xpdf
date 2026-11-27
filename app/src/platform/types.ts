@@ -162,6 +162,7 @@ export interface StreamStartPayload {
   headers: Record<string, string>;
   body: string;
   profileId: string;
+  allowEmptyKey?: boolean;
 }
 
 export type StreamEvent =
@@ -173,6 +174,7 @@ export interface ModelListPayload {
   url: string;
   headers: Record<string, string>;
   profileId: string;
+  allowEmptyKey?: boolean;
 }
 
 export interface ModelListResult {
@@ -186,6 +188,7 @@ export interface ConnectionTestPayload {
   headers: Record<string, string>;
   body: string;
   profileId: string;
+  allowEmptyKey?: boolean;
 }
 
 export interface ConnectionTestResultPayload {

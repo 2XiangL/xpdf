@@ -63,6 +63,25 @@ export function isConfigError(kind: AiErrorKind): boolean {
   return kind === 'not-configured' || kind === 'auth' || kind === 'model';
 }
 
+const IDLE_TIMEOUT_MS = 30_000;
+const TOTAL_TIMEOUT_MS = 120_000;
+
+function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new TimeoutError(message)), ms);
+    promise.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
 export async function* translateSelection(
   request: TranslationRequest,
   ai: AiClient,
@@ -81,19 +100,36 @@ export async function* translateSelection(
     customInstructions: request.profile.customInstructions,
   });
 
-  let received = false;
-  try {
-    for await (const delta of ai.streamText({
+  const iterator = ai
+    .streamText({
       profile: request.profile,
       messages,
       targetLanguage: request.targetLanguage,
       signal: request.signal,
-    })) {
+    })
+    [Symbol.asyncIterator]();
+
+  let received = false;
+  const startedAt = Date.now();
+  try {
+    for (;;) {
+      if (Date.now() - startedAt > TOTAL_TIMEOUT_MS) {
+        throw new TimeoutError('The translation request exceeded its time limit');
+      }
+      const next = await withTimeout(
+        iterator.next(),
+        IDLE_TIMEOUT_MS,
+        'The provider stopped responding',
+      );
+      if (next.done) break;
       received = true;
-      yield delta;
+      yield next.value;
     }
   } catch (error) {
     throw normalizeTranslationError(error, request.signal);
+  } finally {
+    const returned = iterator.return?.();
+    if (returned) await returned.catch(() => undefined);
   }
 
   if (!received) {

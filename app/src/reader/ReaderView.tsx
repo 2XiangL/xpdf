@@ -128,13 +128,13 @@ export function ReaderView() {
     if (!activeTab || dimensions.length === 0) return 1;
     if (activeTab.zoomMode === 'fit-width') {
       const available = Math.max(320, containerSize.width - CONTENT_PADDING * 2);
-      return clamp(available / maxPageWidth, 0.25, 4);
+      return clamp(available / maxPageWidth, 0.5, 4);
     }
     if (activeTab.zoomMode === 'fit-page' && currentDimensions) {
       const available = Math.max(240, containerSize.height - CONTENT_PADDING * 2);
-      return clamp(available / currentDimensions.height, 0.25, 4);
+      return clamp(available / currentDimensions.height, 0.5, 4);
     }
-    return clamp(activeTab.zoom, 0.25, 4);
+    return clamp(activeTab.zoom, 0.5, 4);
   }, [activeTab, dimensions.length, containerSize, maxPageWidth, currentDimensions]);
 
   useEffect(() => {
@@ -178,8 +178,27 @@ export function ReaderView() {
     [activeTab, pageOffsets, updateTab],
   );
 
+  const positionedTabRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!activeTab || pageOffsets.length === 0) return;
+    if (positionedTabRef.current === activeTab.id) return;
+    positionedTabRef.current = activeTab.id;
+    const container = scrollRef.current;
+    if (!container) return;
+    const page = clamp(activeTab.currentPage, 1, pageOffsets.length);
+    const offset = pageOffsets[page - 1] ?? 0;
+    suppressScrollSync.current = true;
+    container.scrollTo({ top: Math.max(0, offset + CONTENT_PADDING - 8) });
+    window.setTimeout(() => {
+      suppressScrollSync.current = false;
+    }, 150);
+  }, [activeTab, pageOffsets]);
+
   const handleScroll = useCallback(() => {
     if (!activeTab || pageOffsets.length === 0 || suppressScrollSync.current) return;
+    if (positionedTabRef.current !== activeTab.id) return;
+    setSelection((current) => (current ? null : current));
     const container = scrollRef.current;
     if (!container) return;
     const scrollTop = container.scrollTop - CONTENT_PADDING + 80;
@@ -219,9 +238,38 @@ export function ReaderView() {
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
+      const target =
+        event.target instanceof HTMLElement ? event.target : null;
+      const isEditable = Boolean(
+        target?.closest('input, textarea, select, [contenteditable="true"]'),
+      );
       if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'e') {
         event.preventDefault();
         translateSelection();
+        return;
+      }
+      if (isEditable) return;
+      const state = useReaderStore.getState();
+      const tab = state.tabs.find((entry) => entry.id === state.activeTabId);
+      if (!tab) return;
+      if (event.key === 'PageDown') {
+        event.preventDefault();
+        scrollToPage(tab.currentPage + 1);
+        return;
+      }
+      if (event.key === 'PageUp') {
+        event.preventDefault();
+        scrollToPage(tab.currentPage - 1);
+        return;
+      }
+      if (event.key === 'Home') {
+        event.preventDefault();
+        scrollToPage(1);
+        return;
+      }
+      if (event.key === 'End') {
+        event.preventDefault();
+        scrollToPage(tab.pageCount);
         return;
       }
       if (event.key === 'Escape' && selection) {
@@ -231,7 +279,7 @@ export function ReaderView() {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [translateSelection, selection]);
+  }, [translateSelection, selection, scrollToPage]);
 
   const handleOpen = async () => {
     try {
@@ -250,7 +298,7 @@ export function ReaderView() {
 
   const nudgeZoom = (direction: 1 | -1) => {
     if (!activeTab) return;
-    const next = clamp(scale + direction * 0.1, 0.25, 4);
+    const next = clamp(scale + direction * 0.1, 0.5, 4);
     updateTab(activeTab.id, { zoomMode: 'custom', zoom: Math.round(next * 100) / 100 });
   };
 

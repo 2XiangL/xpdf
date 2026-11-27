@@ -55,8 +55,13 @@ Review deep links in dev mode: `/?sample=sample-en`, `/?sample=sample-long`, `/?
 - Electron on this host crashes when launched directly from `node_modules` and when Chromium's sandbox cannot initialize. `tools/launch-electron.mjs` therefore copies the Electron runtime to `app/.electron-bin/` (gitignored) and automatically retries with `--no-sandbox --disable-gpu` when the first launch dies during startup. On a normal desktop the first attempt succeeds and the sandbox stays on.
 - Local desktop runs use `app/.electron-userdata/` (gitignored) as the user-data directory so settings survive restarts without touching a restricted `%APPDATA%` path.
 
-## Known gaps
+## Known gaps and deviations
 
-- Real provider endpoints are unverified until a key is supplied; the local mock verifies transport, key injection, SSE streaming and cancellation.
+- **Real provider endpoints are unverified until a key is supplied.** The local mock provider exercises transport, key injection, SSE streaming, cancellation plumbing and pinning; a real DeepSeek/OpenAI/Anthropic request is the one acceptance item left.
+- **Find is page-level**: it counts pages containing a match and highlights matches on the navigated page, rather than counting every occurrence across the document.
+- **Card placement**: the anchored card always opens below the selection and is clipped to the scrolled content; it does not flip above the selection. Unpinning is always offered, even when the source selection is no longer on the current page.
+- **One translation surface at a time**: starting a new translation replaces a pinned panel instead of leaving it open alongside a new anchored card.
+- **Drag-and-drop is wired on Home** only; the reader accepts the open-file dialog.
+- **Accessibility**: keyboard navigation, focusable actions and Escape handling are implemented; focus is not programmatically moved into the card and completion is not announced through an `aria-live` region.
 - No translation history, underline markers, annotations, whole-page translation, or cloud features — exactly the spec's out-of-scope list.
 - Light theme only; UI languages zh-CN and en; translation targets zh-CN and en.

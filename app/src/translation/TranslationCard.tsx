@@ -130,7 +130,7 @@ function CardActions({
           {t('card.stop')}
         </button>
       ) : null}
-      {card.status === 'error' ? (
+      {card.status === 'error' && card.errorKind !== 'too-long' ? (
         <button type="button" className={actionClass} onClick={retry}>
           <RefreshCw size={11} />
           {t('card.retry')}
