@@ -1,0 +1,101 @@
+@import 'tailwindcss';
+
+@theme {
+  --color-app: #e9ebef;
+  --color-surface: #ffffff;
+  --color-surface-2: #f5f6f8;
+  --color-surface-3: #eceef2;
+  --color-line: #dfe3e8;
+  --color-line-strong: #c9cfd8;
+  --color-ink: #1b1f27;
+  --color-ink-2: #4d5563;
+  --color-ink-3: #7c8492;
+  --color-accent: #2563eb;
+  --color-accent-hover: #1d4ed8;
+  --color-accent-soft: #e8efff;
+  --color-danger: #dc2626;
+  --color-danger-soft: #fdecec;
+  --color-warn: #b45309;
+  --color-warn-soft: #fef3c7;
+  --color-ok: #15803d;
+  --color-ok-soft: #e7f6ec;
+
+  --radius-sm: 5px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+
+  --shadow-panel:
+    0 16px 40px rgba(17, 24, 39, 0.2), 0 2px 8px rgba(17, 24, 39, 0.08);
+  --shadow-card:
+    0 12px 28px rgba(17, 24, 39, 0.16), 0 2px 6px rgba(17, 24, 39, 0.08);
+
+  --font-sans:
+    'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', system-ui,
+    -apple-system, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono:
+    'Cascadia Mono', 'JetBrains Mono', Consolas, 'Courier New', monospace;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  overflow: hidden;
+  background: var(--color-app);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+button {
+  font-family: inherit;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #c6ccd6;
+  border-radius: 8px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #aab2bf;
+  background-clip: content-box;
+  border: 2px solid transparent;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::highlight(find-match) {
+  background-color: rgba(250, 204, 21, 0.45);
+}
+
+::highlight(find-current) {
+  background-color: rgba(245, 158, 11, 0.9);
+}
+
+::highlight(selection-mark) {
+  background-color: rgba(37, 99, 235, 0.2);
+}
+
+.page-shadow {
+  box-shadow:
+    0 1px 2px rgba(17, 24, 39, 0.08),
+    0 8px 24px rgba(17, 24, 39, 0.08);
+}

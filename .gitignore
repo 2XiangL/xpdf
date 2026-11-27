@@ -8,6 +8,8 @@ dist-electron/
 release/
 coverage/
 .vite/
+.chrome-temp*/
+.screenshots/
 *.local
 *.log
 .DS_Store

@@ -1,0 +1,180 @@
+import { create } from 'zustand';
+import { platform } from '@/platform';
+import type {
+  AiProfile,
+  ContextMode,
+  TargetLanguage,
+  UiLanguage,
+} from '@/platform/types';
+
+export interface Preferences {
+  uiLanguage: UiLanguage;
+  targetLanguage: TargetLanguage;
+  contextMode: ContextMode;
+  activeProfileId: string | null;
+  profiles: AiProfile[];
+}
+
+export const DEFAULT_PREFERENCES: Preferences = {
+  uiLanguage: 'zh-CN',
+  targetLanguage: 'zh-CN',
+  contextMode: 'paragraph',
+  activeProfileId: null,
+  profiles: [],
+};
+
+const STORAGE_KEY = 'preferences';
+const STORAGE_VERSION = 1;
+
+export interface SettingsState extends Preferences {
+  hydrated: boolean;
+  hydrate: (preferences?: Partial<Preferences>) => void;
+  setUiLanguage: (language: UiLanguage) => void;
+  setTargetLanguage: (language: TargetLanguage) => void;
+  setContextMode: (mode: ContextMode) => void;
+  addProfile: (profile: AiProfile) => void;
+  updateProfile: (
+    id: string,
+    patch: Partial<Omit<AiProfile, 'id' | 'createdAt'>>,
+  ) => void;
+  removeProfile: (id: string) => void;
+  setActiveProfile: (id: string | null) => void;
+}
+
+let persistTimer: ReturnType<typeof setTimeout> | undefined;
+
+function schedulePersist(get: () => SettingsState): void {
+  clearTimeout(persistTimer);
+  persistTimer = setTimeout(() => {
+    const state = get();
+    const preferences: Preferences = {
+      uiLanguage: state.uiLanguage,
+      targetLanguage: state.targetLanguage,
+      contextMode: state.contextMode,
+      activeProfileId: state.activeProfileId,
+      profiles: state.profiles,
+    };
+    void platform.storage.set(STORAGE_KEY, {
+      version: STORAGE_VERSION,
+      data: preferences,
+    });
+  }, 120);
+}
+
+function normalizePreferences(
+  preferences: Partial<Preferences> | undefined,
+): Preferences {
+  const merged: Preferences = { ...DEFAULT_PREFERENCES, ...preferences };
+  const profiles = Array.isArray(merged.profiles) ? merged.profiles : [];
+  const activeProfileId =
+    merged.activeProfileId && profiles.some((p) => p.id === merged.activeProfileId)
+      ? merged.activeProfileId
+      : (profiles[0]?.id ?? null);
+  return {
+    uiLanguage: merged.uiLanguage === 'en' ? 'en' : 'zh-CN',
+    targetLanguage: merged.targetLanguage === 'en' ? 'en' : 'zh-CN',
+    contextMode: merged.contextMode === 'selection' ? 'selection' : 'paragraph',
+    activeProfileId,
+    profiles,
+  };
+}
+
+export const useSettingsStore = create<SettingsState>((set, get) => ({
+  ...DEFAULT_PREFERENCES,
+  hydrated: false,
+
+  hydrate: (preferences) => {
+    set({ ...normalizePreferences(preferences), hydrated: true });
+  },
+
+  setUiLanguage: (language) => {
+    set({ uiLanguage: language });
+    schedulePersist(get);
+  },
+
+  setTargetLanguage: (language) => {
+    set({ targetLanguage: language });
+    schedulePersist(get);
+  },
+
+  setContextMode: (mode) => {
+    set({ contextMode: mode });
+    schedulePersist(get);
+  },
+
+  addProfile: (profile) => {
+    set((state) => ({
+      profiles: [...state.profiles, profile],
+      activeProfileId: state.activeProfileId ?? profile.id,
+    }));
+    schedulePersist(get);
+  },
+
+  updateProfile: (id, patch) => {
+    set((state) => ({
+      profiles: state.profiles.map((profile) =>
+        profile.id === id
+          ? { ...profile, ...patch, updatedAt: Date.now() }
+          : profile,
+      ),
+    }));
+    schedulePersist(get);
+  },
+
+  removeProfile: (id) => {
+    set((state) => {
+      const profiles = state.profiles.filter((profile) => profile.id !== id);
+      const activeProfileId =
+        state.activeProfileId === id
+          ? (profiles[0]?.id ?? null)
+          : state.activeProfileId;
+      return { profiles, activeProfileId };
+    });
+    schedulePersist(get);
+  },
+
+  setActiveProfile: (id) => {
+    set({ activeProfileId: id });
+    schedulePersist(get);
+  },
+}));
+
+export function selectActiveProfile(state: SettingsState): AiProfile | null {
+  if (!state.activeProfileId) return null;
+  return state.profiles.find((profile) => profile.id === state.activeProfileId) ?? null;
+}
+
+export function createProfile(input: {
+  name: string;
+  presetId: string;
+  protocol: AiProfile['protocol'];
+  baseUrl: string;
+  model: string;
+  customInstructions: string;
+}): AiProfile {
+  const now = Date.now();
+  return {
+    id: crypto.randomUUID(),
+    name: input.name,
+    presetId: input.presetId,
+    protocol: input.protocol,
+    baseUrl: input.baseUrl,
+    model: input.model,
+    customInstructions: input.customInstructions,
+    createdAt: now,
+    updatedAt: now,
+  };
+}
+
+export async function loadPreferences(): Promise<void> {
+  let preferences: Partial<Preferences> | undefined;
+  try {
+    const stored = await platform.storage.get<Partial<Preferences>>(STORAGE_KEY);
+    if (stored && stored.version === STORAGE_VERSION) {
+      preferences = stored.data;
+    }
+  } catch {
+    preferences = undefined;
+  }
+  useSettingsStore.getState().hydrate(preferences);
+}

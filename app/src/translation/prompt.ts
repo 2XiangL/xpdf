@@ -1,0 +1,51 @@
+import type { ChatMessage, ContextMode, TargetLanguage } from '@/platform/types';
+import { truncateAtSentence } from './text-utils';
+
+export const MAX_SELECTION_CHARS = 4000;
+export const MAX_CONTEXT_CHARS = 2000;
+
+const LANGUAGE_LABEL: Record<TargetLanguage, string> = {
+  'zh-CN': 'Simplified Chinese',
+  en: 'English',
+};
+
+export function targetLanguageLabel(language: TargetLanguage): string {
+  return LANGUAGE_LABEL[language];
+}
+
+export interface PromptInput {
+  title: string;
+  selection: string;
+  paragraph: string | null;
+  contextMode: ContextMode;
+  targetLanguage: TargetLanguage;
+  customInstructions: string;
+}
+
+export function buildTranslationMessages(input: PromptInput): ChatMessage[] {
+  const language = targetLanguageLabel(input.targetLanguage);
+  const instructions = input.customInstructions.trim();
+  const system = [
+    'You are a translation engine inside a PDF reader.',
+    `Translate the user's text into ${language}.`,
+    'Output only the translation. Preserve paragraph breaks. Do not add explanations, notes, quotes, or prefixes.',
+    `If the text is already in ${language}, return it unchanged.`,
+    instructions ? `Additional instructions from the user: ${instructions}` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  const parts: string[] = [];
+  parts.push(`Document title (context only, do not translate): ${input.title}`);
+  if (input.contextMode === 'paragraph' && input.paragraph) {
+    parts.push(
+      `Surrounding paragraph (context only, do not translate):\n${truncateAtSentence(input.paragraph, MAX_CONTEXT_CHARS)}`,
+    );
+  }
+  parts.push(`Text to translate:\n${input.selection}`);
+
+  return [
+    { role: 'system', content: system },
+    { role: 'user', content: parts.join('\n\n') },
+  ];
+}
