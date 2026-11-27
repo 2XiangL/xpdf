@@ -210,6 +210,15 @@ function errorMessageOf(value: Record<string, unknown>): string | null {
   return typeof message === 'string' ? message : null;
 }
 
+function throwProviderError(
+  json: Record<string, unknown>,
+  event: SseEvent,
+): never {
+  throw new AiError('provider', errorMessageOf(json) ?? 'Provider error', {
+    detail: event.data.slice(0, 500),
+  });
+}
+
 async function* parseOpenAiChat(
   chunks: AsyncIterable<Uint8Array | string>,
 ): AsyncGenerator<string, void, undefined> {
@@ -217,9 +226,7 @@ async function* parseOpenAiChat(
     if (event.data === '[DONE]') return;
     const json = parseJson(event.data);
     if (json.error) {
-      throw new AiError('provider', errorMessageOf(json) ?? 'Provider error', {
-        detail: event.data.slice(0, 500),
-      });
+      throwProviderError(json, event);
     }
     const delta = readNested(json, ['choices', '0', 'delta', 'content']);
     if (typeof delta === 'string' && delta.length > 0) yield delta;
@@ -240,9 +247,7 @@ async function* parseOpenAiResponses(
     }
     if (type === 'response.completed' || type === 'response.incomplete') return;
     if (type === 'error' || type === 'response.failed') {
-      throw new AiError('provider', errorMessageOf(json) ?? 'Provider error', {
-        detail: event.data.slice(0, 500),
-      });
+      throwProviderError(json, event);
     }
   }
 }
@@ -261,9 +266,7 @@ async function* parseAnthropicMessages(
     }
     if (type === 'message_stop') return;
     if (type === 'error') {
-      throw new AiError('provider', errorMessageOf(json) ?? 'Provider error', {
-        detail: event.data.slice(0, 500),
-      });
+      throwProviderError(json, event);
     }
   }
 }
@@ -328,3 +331,4 @@ export function adapterFor(protocol: ProviderProtocol): ProtocolAdapter {
       return anthropicAdapter;
   }
 }
+

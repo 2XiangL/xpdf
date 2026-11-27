@@ -68,7 +68,7 @@ export function HomeView() {
     try {
       const document_ = await platform.reopenRecent(recent);
       if (!document_) {
-        notify('toast.sampleMissing', undefined, 'error');
+        notify('toast.openFailed', undefined, 'error');
         return;
       }
       await openDocument(document_, { startPage: recent.lastPage });

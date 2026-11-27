@@ -163,13 +163,34 @@ function ProfileForm({
     return Object.keys(nextErrors).length === 0;
   };
 
+  /**
+   * Provides the typed key to the main process for actions that run before the
+   * profile is saved. A temporary key for a brand-new profile is removed again
+   * so it cannot leak into storage under the draft id.
+   */
+  const withDraftKey = async <T,>(action: () => Promise<T>): Promise<T> => {
+    const draft = draftProfile();
+    const typedKey = apiKey.trim();
+    const shouldClear = !initial && typedKey.length > 0;
+    if (typedKey) {
+      await platform.secrets.setKey(draft.id, typedKey);
+    }
+    try {
+      return await action();
+    } finally {
+      if (shouldClear) {
+        await platform.secrets.clear(draft.id);
+      }
+    }
+  };
+
   const onFetchModels = async () => {
     if (!ensureValid()) return;
     setBusy('models');
     setTestFailure(null);
     setTestSuccess(null);
     try {
-      const list = await platform.ai.listModels(draftProfile());
+      const list = await withDraftKey(() => platform.ai.listModels(draftProfile()));
       setModels(list);
       if (list.length > 0 && !list.includes(form.model)) {
         patch({ model: list[0] ?? form.model });
@@ -187,7 +208,9 @@ function ProfileForm({
     setTestFailure(null);
     setTestSuccess(null);
     try {
-      const result = await platform.ai.testConnection(draftProfile());
+      const result = await withDraftKey(() =>
+        platform.ai.testConnection(draftProfile()),
+      );
       setTestSuccess(
         t('settings.ai.testOk', {
           latency: result.latencyMs,

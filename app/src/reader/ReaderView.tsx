@@ -18,6 +18,7 @@ import { FindBar } from './FindBar';
 import { MiniToolbar } from './MiniToolbar';
 import { readSelection, clearDomSelection, type PendingSelection } from './selection';
 import { useReaderStore } from './store';
+import { useRecentsStore } from '@/recents/store';
 import { useT } from '@/i18n';
 import { useTranslationStore } from '@/translation/store';
 import { TranslationCard } from '@/translation/TranslationCard';
@@ -48,7 +49,6 @@ export function ReaderView() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const suppressScrollSync = useRef(false);
-  const lastPageSync = useRef(0);
 
   const [document_, setDocument] = useState<PDFDocumentProxy | null>(null);
   const [dimensions, setDimensions] = useState<PageDimensions[]>([]);
@@ -111,10 +111,9 @@ export function ReaderView() {
   }, []);
 
   useEffect(() => {
-    setSelection(null);
-    const card = useTranslationStore.getState().card;
-    if (card && !card.pinned) useTranslationStore.getState().dismiss();
-  }, [activeTabId]);
+    if (!activeTab) return;
+    useRecentsStore.getState().updateLastPage(activeTab.docId, activeTab.currentPage);
+  }, [activeTab?.docId, activeTab?.currentPage, activeTab]);
 
   const maxPageWidth = useMemo(() => {
     if (dimensions.length === 0) return 612;
@@ -137,6 +136,12 @@ export function ReaderView() {
     }
     return clamp(activeTab.zoom, 0.25, 4);
   }, [activeTab, dimensions.length, containerSize, maxPageWidth, currentDimensions]);
+
+  useEffect(() => {
+    setSelection(null);
+    const card = useTranslationStore.getState().card;
+    if (card && !card.pinned) useTranslationStore.getState().dismiss();
+  }, [activeTabId, scale]);
 
   useEffect(() => {
     if (!activeTab) return;
@@ -186,10 +191,6 @@ export function ReaderView() {
     }
     if (page !== activeTab.currentPage) {
       updateTab(activeTab.id, { currentPage: page });
-      const now = Date.now();
-      if (now - lastPageSync.current > 400) {
-        lastPageSync.current = now;
-      }
     }
   }, [activeTab, pageOffsets, updateTab]);
 
@@ -231,12 +232,6 @@ export function ReaderView() {
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [translateSelection, selection]);
-
-  useEffect(() => {
-    setSelection(null);
-    const card = useTranslationStore.getState().card;
-    if (card && !card.pinned) useTranslationStore.getState().dismiss();
-  }, [scale]);
 
   const handleOpen = async () => {
     try {
