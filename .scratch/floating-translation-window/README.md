@@ -10,7 +10,7 @@ Tickets are dependency-ordered; a ticket may start only when every ticket in its
 
 | # | Title | Blocked by | Status |
 |---|---|---|---|
-| 01 | Prefactor: DOM-free translation session core | none | ready-for-agent |
+| 01 | Prefactor: DOM-free translation session core | none | done |
 | 02 | Selection action at the selection's end; persistent while selected; clean zoom rebuild | none | ready-for-agent |
 | 03 | One floating translation window with transient and pinned modes | 01, 02 | ready-for-agent |
 | 04 | Stream translation deltas as they arrive | 03 | ready-for-agent |
