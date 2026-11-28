@@ -193,7 +193,7 @@ Three seams, extending the seams already established by spec 0001. No other unit
 
 **Acceptance evidence before merge:** the unit suite green (existing tests plus the new session, transport and placement tests); typecheck and production build; the extended Chrome selection harness green on both sample documents; the browser window/streaming walkthrough green; a desktop run against the local mock provider showing token-by-token growth and no false 30-second cap; and a manual desktop check with the real DeepSeek key covering the action while scrolling, streaming, pinning across a second translation, close/unpin and partial-stop behaviour. Spec 0001 and the project README updated so the documented behaviour matches.
 
-**Acceptance status recorded for ticket 05 (2026-11-29).** The unit suite (89 tests across 8 files), typecheck, production build, the selection harness (28/28 on both sample documents), the window harness (28/28), the streaming harness (7/7) and the 18-state review capture are recorded in `app/README.md`; the desktop Electron + local mock-provider fast/slow evidence comes from ticket 04. The manual real-DeepSeek desktop check remains outstanding as the user's post-integration merge gate.
+**Acceptance status recorded for ticket 05 (2026-11-29).** The unit suite (89 tests across 8 files), typecheck, production build, the selection harness (28/28 on both sample documents), the window harness (28/28), the streaming harness (7/7) and the 20-state review capture are recorded in `app/README.md`; the desktop Electron + local mock-provider fast/slow evidence comes from ticket 04. The manual real-DeepSeek desktop check remains outstanding as the user's post-integration merge gate.
 
 ## Out of Scope
 

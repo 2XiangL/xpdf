@@ -23,8 +23,8 @@ Automated and browser evidence recorded on 2026-11-29:
 - **Production build:** `node node_modules/vite/bin/vite.js build` clean; Vite reports only the existing >500 kB chunk warning (PDF.js worker plus the app bundle).
 - **Real-engine selection harness:** 28/28 scenarios on the two sample documents (14 per sample: 4 sentinel gestures plus 10 selection-action scenarios), in headless Chrome 158.
 - **Real-engine window harness:** 28/28 checks on both samples — opens near the action, fixed on scroll/zoom/app resize, transient outside-click dismissal, pinned ignores outside click and Escape, pin inheritance across a second translation, unpin geometry, close ends pin mode, Stop/Retry partial text, resize/drag clamping.
-- **Real-engine streaming harness:** 7/7 on the browser mock with the slow demo state — requesting -> streaming -> complete, 55 growing polls across 8.3 s of streaming, auto-follow at the bottom, following stops on scroll-up and resumes at the bottom.
-- **Review walkthrough:** `pnpm capture:ui` writes the 18-screenshot inventory listed under Review inventory.
+- **Real-engine streaming harness:** 7/7 on the browser mock with the slow demo state — requesting -> streaming -> complete, 60+ growing polls across roughly 9 s of streaming, auto-follow at the bottom, following stops on scroll-up and resumes at the bottom.
+- **Review walkthrough:** `pnpm capture:ui` writes the 20-screenshot inventory listed under Review inventory.
 - **Desktop Electron + local mock provider:** ticket 04 recorded fast and slow runs showing token-by-token growth and no false 30-second cap. That evidence was not re-run for this documentation ticket.
 - **Desktop real DeepSeek:** the earlier MVP card flow was verified against the live API (model fetch returned `deepseek-flash` / `deepseek-v4-pro`; Test Connection reported `连接成功 · 196 ms · deepseek-flash`; a selected sentence translated with provider label `DeepSeek · deepseek-flash`). The floating-window revision has not yet been re-run against a live endpoint.
 
@@ -46,7 +46,7 @@ Run from `app/`:
 | `pnpm electron:dev` | desktop app against the dev server (start `pnpm dev` first) |
 | `pnpm electron:start` | desktop app against the built renderer |
 | `pnpm mock:provider` | local OpenAI-compatible streaming server on `127.0.0.1:8790`; `MOCK_PROVIDER_DELAY_MS` (default 50) sets chunk spacing for fast/slow desktop runs |
-| `pnpm capture:ui` | drive the web app in headless Chrome and write the review inventory to `.screenshots/`; needs `pnpm dev` running plus Chrome or Edge |
+| `pnpm capture:ui` | drive the web app in headless Chrome and write the 20-screenshot review inventory to `.screenshots/`; needs `pnpm dev` running plus Chrome or Edge |
 | `pnpm verify:samples` | validate the generated sample documents |
 | `pnpm check:selection` | 14 real selection + selection-action scenarios per sample document (28 total); needs `pnpm dev` running plus Chrome or Edge |
 | `pnpm check:window` | 14 real window lifecycle checks per sample document (28 total); needs `pnpm dev` running plus Chrome or Edge |
@@ -77,7 +77,9 @@ There is no installer and no code signing in this first cut, so Windows SmartScr
 - `10-pinned-reused.png` — a second translation streaming into the same pinned stage at the same geometry.
 - `11-unpinned.png` — Unpin returned the window to transient at the same geometry.
 - `12-settings-pinned-hidden.png` — pinned stage hidden on Settings.
-- `13-reader-pinned-restored.png` — pinned stage restored on returning to the reader.
+- `12b-home-pinned-hidden.png` — pinned stage hidden on Home.
+- `13-reader-pinned-restored.png` — pinned stage restored on returning to the reader from Settings.
+- `13b-reader-pinned-restored-from-home.png` — pinned stage restored on returning to the reader from Home.
 - `14-window-closed.png` — closed window; pin mode ended.
 - `15-transient-error.png` — transient window in the localized error state (forced with the auth-error demo state).
 - `16-settings-ai.png` — Settings: AI providers.
