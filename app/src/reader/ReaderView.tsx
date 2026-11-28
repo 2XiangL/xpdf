@@ -15,8 +15,9 @@ import { getLoadedDocument } from './documents';
 import { PageView, type PageDimensions } from './PageView';
 import { Sidebar } from './Sidebar';
 import { FindBar } from './FindBar';
-import { MiniToolbar } from './MiniToolbar';
+import { SelectionAction } from './SelectionAction';
 import { readSelection, clearDomSelection, type PendingSelection } from './selection';
+import { resolveSelectionActionPlacement } from './selectionPlacement';
 import { useReaderStore } from './store';
 import { useRecentsStore } from '@/recents/store';
 import { useT } from '@/i18n';
@@ -54,6 +55,8 @@ export function ReaderView() {
   const [dimensions, setDimensions] = useState<PageDimensions[]>([]);
   const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
   const [selection, setSelection] = useState<PendingSelection | null>(null);
+  const [scrollPosition, setScrollPosition] = useState({ left: 0, top: 0 });
+  const [actionSize, setActionSize] = useState({ width: 96, height: 32 });
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [findOpen, setFindOpen] = useState(false);
   const [pageInput, setPageInput] = useState('1');
@@ -137,11 +140,15 @@ export function ReaderView() {
     return clamp(activeTab.zoom, 0.5, 4);
   }, [activeTab, dimensions.length, containerSize, maxPageWidth, currentDimensions]);
 
+  const zoomMode = activeTab?.zoomMode ?? null;
+
   useEffect(() => {
+    // A viewport change rebuilds the text layer, so any range in it is stale.
     setSelection(null);
+    clearDomSelection();
     const card = useTranslationStore.getState().card;
     if (card && !card.pinned) useTranslationStore.getState().dismiss();
-  }, [activeTabId, scale]);
+  }, [activeTabId, scale, zoomMode]);
 
   useEffect(() => {
     if (!activeTab) return;
@@ -196,11 +203,16 @@ export function ReaderView() {
   }, [activeTab, pageOffsets]);
 
   const handleScroll = useCallback(() => {
-    if (!activeTab || pageOffsets.length === 0 || suppressScrollSync.current) return;
-    if (positionedTabRef.current !== activeTab.id) return;
-    setSelection((current) => (current ? null : current));
     const container = scrollRef.current;
     if (!container) return;
+    // Scrolling only repositions the selection action; it never dismisses it.
+    setScrollPosition((current) =>
+      current.left === container.scrollLeft && current.top === container.scrollTop
+        ? current
+        : { left: container.scrollLeft, top: container.scrollTop },
+    );
+    if (!activeTab || pageOffsets.length === 0 || suppressScrollSync.current) return;
+    if (positionedTabRef.current !== activeTab.id) return;
     const scrollTop = container.scrollTop - CONTENT_PADDING + 80;
     let page = 1;
     for (let index = 0; index < pageOffsets.length; index += 1) {
@@ -213,14 +225,98 @@ export function ReaderView() {
     }
   }, [activeTab, pageOffsets, updateTab]);
 
-  const handleSelectionChange = useCallback(() => {
+  // Re-snapshot the live selection whenever it changes outside a drag. While a
+  // pointer drag is in flight the action stays hidden; it appears once the drag
+  // settles, when the selection sentinel has finished its work.
+  useEffect(() => {
+    if (!docId) return;
     const content = contentRef.current;
-    if (!content || !docId) return;
-    window.setTimeout(() => {
-      const snapshot = readSelection(content, docId);
-      setSelection(snapshot);
-    }, 0);
+    const scroller = scrollRef.current;
+    if (!content || !scroller) return;
+    let pointerDown = false;
+    let timer = 0;
+    const snapshot = () => {
+      setSelection(readSelection(content, docId, scroller));
+    };
+    const schedule = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(snapshot, 0);
+    };
+    const onPointerDown = (event: PointerEvent) => {
+      pointerDown = true;
+      const target = event.target;
+      if (
+        target instanceof Element &&
+        target.closest('[data-testid="selection-action"]')
+      ) {
+        return;
+      }
+      // Hidden while a drag runs; the pointerup snapshot brings it back.
+      setSelection(null);
+    };
+    const onPointerEnd = () => {
+      pointerDown = false;
+      schedule();
+    };
+    const onPointerMove = (event: PointerEvent) => {
+      // A release outside the window never reaches us as a pointerup.
+      if (pointerDown && event.buttons === 0) onPointerEnd();
+    };
+    const onSelectionChange = () => {
+      if (!pointerDown) schedule();
+    };
+    const onKeyUp = () => {
+      if (!pointerDown) schedule();
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('pointermove', onPointerMove, true);
+    document.addEventListener('pointerup', onPointerEnd, true);
+    document.addEventListener('pointercancel', onPointerEnd, true);
+    document.addEventListener('selectionchange', onSelectionChange);
+    document.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onPointerEnd);
+    // An app-window resize reflows the page under the selection without
+    // rebuilding the text layer, so re-measure the end rect on resize.
+    const resizeObserver =
+      typeof ResizeObserver === 'undefined'
+        ? null
+        : new ResizeObserver(() => {
+            if (!pointerDown) schedule();
+          });
+    resizeObserver?.observe(scroller);
+    return () => {
+      window.clearTimeout(timer);
+      resizeObserver?.disconnect();
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('pointermove', onPointerMove, true);
+      document.removeEventListener('pointerup', onPointerEnd, true);
+      document.removeEventListener('pointercancel', onPointerEnd, true);
+      document.removeEventListener('selectionchange', onSelectionChange);
+      document.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onPointerEnd);
+    };
   }, [docId]);
+
+  const actionPlacement = useMemo(() => {
+    if (!selection) return null;
+    return resolveSelectionActionPlacement({
+      endRect: selection.endRect,
+      viewport: containerSize,
+      scroll: scrollPosition,
+      action: actionSize,
+    });
+  }, [selection, containerSize, scrollPosition, actionSize]);
+
+  const handleActionMeasure = useCallback(
+    (size: { width: number; height: number }) => {
+      setActionSize((current) =>
+        current.width === size.width && current.height === size.height
+          ? current
+          : size,
+      );
+    },
+    [],
+  );
 
   const translateSelection = useCallback(() => {
     if (!selection || !activeTab) return;
@@ -479,43 +575,47 @@ export function ReaderView() {
             onSelectPage={(page) => scrollToPage(page)}
           />
         ) : null}
-        <div
-          ref={scrollRef}
-          className="relative flex-1 overflow-auto bg-[#eef0f3]"
-          onScroll={handleScroll}
-          onMouseUp={handleSelectionChange}
-          onKeyUp={handleSelectionChange}
-        >
+        <div className="relative flex min-w-0 flex-1">
           <div
-            ref={contentRef}
-            className="relative mx-auto flex min-h-full flex-col items-center"
-            style={{ width: contentWidth, paddingTop: CONTENT_PADDING, paddingBottom: CONTENT_PADDING }}
+            ref={scrollRef}
+            className="min-w-0 flex-1 overflow-auto bg-[#eef0f3]"
+            onScroll={handleScroll}
           >
-            {dimensions.length === 0 ? (
-              <div className="flex h-40 items-center text-[12px] text-ink-3">
-                {t('reader.loading')}
-              </div>
-            ) : (
-              dimensions.map((pageDimension, index) => (
-                <div
-                  key={`${activeTab.docId}-${index + 1}`}
-                  style={{ marginBottom: PAGE_GAP }}
-                >
-                  <PageView
-                    docId={activeTab.docId}
-                    document={document_ as PDFDocumentProxy}
-                    pageNumber={index + 1}
-                    scale={scale}
-                    dimensions={pageDimension}
-                  />
+            <div
+              ref={contentRef}
+              className="relative mx-auto flex min-h-full flex-col items-center"
+              style={{ width: contentWidth, paddingTop: CONTENT_PADDING, paddingBottom: CONTENT_PADDING }}
+            >
+              {dimensions.length === 0 ? (
+                <div className="flex h-40 items-center text-[12px] text-ink-3">
+                  {t('reader.loading')}
                 </div>
-              ))
-            )}
-            {selection ? (
-              <MiniToolbar selection={selection} onTranslate={translateSelection} />
-            ) : null}
-            <TranslationCard mode="anchored" />
+              ) : (
+                dimensions.map((pageDimension, index) => (
+                  <div
+                    key={`${activeTab.docId}-${index + 1}`}
+                    style={{ marginBottom: PAGE_GAP }}
+                  >
+                    <PageView
+                      docId={activeTab.docId}
+                      document={document_ as PDFDocumentProxy}
+                      pageNumber={index + 1}
+                      scale={scale}
+                      dimensions={pageDimension}
+                    />
+                  </div>
+                ))
+              )}
+              <TranslationCard mode="anchored" />
+            </div>
           </div>
+          {actionPlacement ? (
+            <SelectionAction
+              placement={actionPlacement}
+              onTranslate={translateSelection}
+              onMeasure={handleActionMeasure}
+            />
+          ) : null}
         </div>
       </div>
     </div>
