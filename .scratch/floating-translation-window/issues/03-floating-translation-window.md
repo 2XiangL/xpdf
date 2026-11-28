@@ -4,14 +4,14 @@
 
 **Blocked by:** 01, 02
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] The window opens near the action in viewport coordinates and never moves or closes due to document scrolling, zooming or app-window resizing; drag by header and resize are clamped inside the app window.
-- [ ] Transient mode implements the dismissal matrix (outside click, Escape, close, replacement) and closes on tab or document switch and on leaving the reader.
-- [ ] Pinned mode ignores outside click and Escape, survives tab and document switches, hides on Home and Settings and restores on return, and later translations stream into the same window at the remembered geometry.
-- [ ] Pin works in any status; Unpin returns to transient at the same position and size; closing ends pin mode; closing the last document discards the translation and ends pin mode; restart resets everything.
-- [ ] Stop keeps partial text with a stopped status and Retry; a mid-stream failure keeps partial text with an explained error and Retry; Retry keeps mode and geometry; Copy copies partial text.
-- [ ] The header hosts pin and close; the footer hosts Copy, Show original, Stop and Retry; new strings exist in Simplified Chinese and English.
-- [ ] Session tests cover status transitions, the dismissal matrix, mode inheritance, geometry memory and lifecycle rules.
-- [ ] CDP scenarios cover the fixed window on scroll, outside click versus pinned, pin inheritance across a second translation, and close and unpin; review screenshots are captured.
-- [ ] Typecheck and production build pass; existing tests stay green.
+- [x] The window opens near the action in viewport coordinates and never moves or closes due to document scrolling, zooming or app-window resizing; drag by header and resize are clamped inside the app window.
+- [x] Transient mode implements the dismissal matrix (outside click, Escape, close, replacement) and closes on tab or document switch and on leaving the reader.
+- [x] Pinned mode ignores outside click and Escape, survives tab and document switches, hides on Home and Settings and restores on return, and later translations stream into the same window at the remembered geometry.
+- [x] Pin works in any status; Unpin returns to transient at the same position and size; closing ends pin mode; closing the last document discards the translation and ends pin mode; restart resets everything.
+- [x] Stop keeps partial text with a stopped status and Retry; a mid-stream failure keeps partial text with an explained error and Retry; Retry keeps mode and geometry; Copy copies partial text.
+- [x] The header hosts pin and close; the footer hosts Copy, Show original, Stop and Retry; new strings exist in Simplified Chinese and English.
+- [x] Session tests cover status transitions, the dismissal matrix, mode inheritance, geometry memory and lifecycle rules.
+- [x] CDP scenarios cover the fixed window on scroll, outside click versus pinned, pin inheritance across a second translation, and close and unpin; review screenshots are captured.
+- [x] Typecheck and production build pass; existing tests stay green.
