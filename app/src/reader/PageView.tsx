@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { PDFDocumentProxy, PDFPageProxy, PageViewport } from 'pdfjs-dist';
 import type { CSSProperties } from 'react';
 import { pdfjsLib } from '@/pdf/pdfjs';
+import { installSelectionSentinel } from '@/pdf/textLayerSelection';
 import { registerPageLines } from '@/pdf/pageTextRegistry';
 import { buildLines, type PdfTextItem } from '@/pdf/text';
 
@@ -89,7 +90,14 @@ export function PageView({
       container: textContainer,
       viewport,
     });
-    textLayer.render().catch(() => undefined);
+    let detachSentinel: (() => void) | null = null;
+    textLayer
+      .render()
+      .then(() => {
+        if (cancelled) return;
+        detachSentinel = installSelectionSentinel(textContainer);
+      })
+      .catch(() => undefined);
 
     void page
       .getTextContent()
@@ -105,6 +113,7 @@ export function PageView({
 
     return () => {
       cancelled = true;
+      detachSentinel?.();
       renderTask.cancel();
       textLayer.cancel();
     };
