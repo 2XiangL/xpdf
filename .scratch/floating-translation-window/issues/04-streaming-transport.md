@@ -4,13 +4,13 @@
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] On desktop, translating shows a waiting state and then text appears progressively, not in one burst, with the caret and Stop and Copy available while streaming.
-- [ ] Stream start does not block on the response; deltas are consumed as events arrive; a slow provider shows partial text; regular data keeps a translation alive beyond 30 seconds.
-- [ ] Rendering is frame-coalesced; the window follows new text at the bottom, stops following when the user scrolls back, and resumes when back at the bottom.
-- [ ] Stop and mid-stream failure freeze partial text with the stopped or error status and Retry on live streams; closing or superseding aborts cleanly without leaking listeners.
-- [ ] The main-process stream loop is unit-tested with a fake fetch: chunks emitted before completion, start non-blocking, HTTP failures, empty body and cancellation.
-- [ ] The renderer platform adapter is unit-tested with a fake bridge: event-driven delta consumption, cancellation and error classification.
-- [ ] A real-engine status-timeline check shows requesting → streaming → complete, and a desktop run against the local mock provider shows token-by-token growth with no false 30-second cap.
-- [ ] Typecheck and production build pass; protocol fixtures and existing tests stay green.
+- [x] On desktop, translating shows a waiting state and then text appears progressively, not in one burst, with the caret and Stop and Copy available while streaming.
+- [x] Stream start does not block on the response; deltas are consumed as events arrive; a slow provider shows partial text; regular data keeps a translation alive beyond 30 seconds.
+- [x] Rendering is frame-coalesced; the window follows new text at the bottom, stops following when the user scrolls back, and resumes when back at the bottom.
+- [x] Stop and mid-stream failure freeze partial text with the stopped or error status and Retry on live streams; closing or superseding aborts cleanly without leaking listeners.
+- [x] The main-process stream loop is unit-tested with a fake fetch: chunks emitted before completion, start non-blocking, HTTP failures, empty body and cancellation.
+- [x] The renderer platform adapter is unit-tested with a fake bridge: event-driven delta consumption, cancellation and error classification.
+- [x] A real-engine status-timeline check shows requesting → streaming → complete, and a desktop run against the local mock provider shows token-by-token growth with no false 30-second cap.
+- [x] Typecheck and production build pass; protocol fixtures and existing tests stay green.
