@@ -20,7 +20,7 @@ import { readSelection, clearDomSelection, type PendingSelection } from './selec
 import { useReaderStore } from './store';
 import { useRecentsStore } from '@/recents/store';
 import { useT } from '@/i18n';
-import { useTranslationStore } from '@/translation/store';
+import { translationSession } from '@/translation/useTranslationSession';
 import { TranslationCard } from '@/translation/TranslationCard';
 import { useAppStore } from '@/app/store';
 import { notify } from '@/app/notify';
@@ -139,8 +139,10 @@ export function ReaderView() {
 
   useEffect(() => {
     setSelection(null);
-    const card = useTranslationStore.getState().card;
-    if (card && !card.pinned) useTranslationStore.getState().dismiss();
+    const snapshot = translationSession.getSnapshot();
+    if (snapshot.translation && snapshot.mode !== 'pinned') {
+      translationSession.dismiss();
+    }
   }, [activeTabId, scale]);
 
   useEffect(() => {
@@ -224,7 +226,7 @@ export function ReaderView() {
 
   const translateSelection = useCallback(() => {
     if (!selection || !activeTab) return;
-    useTranslationStore.getState().start({
+    translationSession.start({
       text: selection.text,
       paragraph: selection.spansPages ? null : selection.paragraph,
       pageIndex: selection.pageIndex,
