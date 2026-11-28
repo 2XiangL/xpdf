@@ -1,6 +1,6 @@
 # Spec — Selection action and the floating translation window
 
-**Status:** Ready for implementation (ready-for-agent)
+**Status:** Implemented — automated and browser acceptance evidence recorded 2026-11-29; the manual real-DeepSeek desktop check remains outstanding as the user's merge gate.
 **Date:** 2026-11-28
 **Working title:** XPDF
 **Supersedes in part:** spec 0001 (AI-first PDF reader MVP) — the selection action, translation surface, pin/unpin rules, cancelled-state handling, zoom/text-layer behaviour and streaming transport.
@@ -107,7 +107,7 @@ Make the translation surface **one floating translation window** that keeps work
 
 - A **selection action module** in the reader derives a source selection from a live, non-collapsed DOM selection inside the active PDF text layer: text, page, enclosing paragraph, whether it spans pages, and the end rect of the selection (the range's focus line). Empty, collapsed, non-text and chrome selections produce nothing.
 - Placement is computed from the selection's **end**, not its start: the action sits 8 px below the end line's bottom-right and flips above when the space below is less than the action height plus a small margin. The result is clamped on both axes into the reader viewport. When the end scrolls out of view, the action clamps to the nearest viewport edge so it stays findable.
-- The same placement function chooses where a new translation window opens, using the action's current on-screen position as the anchor so a window never spawns off-screen.
+- A dedicated viewport-geometry resolver chooses where a new translation window opens, using the action's current on-screen position as the anchor so a window never spawns off-screen. It is separate from the action's own placement resolver, which stays about the selection.
 - Lifecycle: the action is hidden while a pointer drag is in progress and shown once the drag settles (the sentinel work has completed). It updates on selection change, keyup, pointerup, scroller scroll and window resize; scroll and resize only reposition it. It is removed when the selection collapses or is cleared elsewhere, and Escape clears both the selection and the action. It must not collapse the selection when clicked.
 - Keyboard selections and double-clicks are first-class: the action appears without a pointer release and can be triggered by the existing translate shortcut.
 - Zoom and fit-width reflow explicitly clear the selection and the action, because the text layer is rebuilt rather than updated.
@@ -129,7 +129,7 @@ Make the translation surface **one floating translation window** that keeps work
 | stopped | user pressed Stop | partial text, stopped notice, Retry, Copy |
 | error | failure before completion | partial text if any, localized message, details, Retry; Open settings for configuration errors |
 
-Transitions: start → requesting; first token → streaming; normal end → complete; Stop → stopped; failure → error; Retry from stopped or error → requesting (same input, same mode, same geometry). A new start always aborts the current request and replaces the content.
+Transitions: start → requesting; first token → streaming; normal end → complete; Stop → stopped; failure → error; Retry from stopped or a retryable error → requesting (same input, same mode, same geometry). An over-long selection is a non-retryable error: Retry is not offered and the reader reselects. A new start always aborts the current request and replaces the content.
 
 **Modes and dismissal matrix**
 
@@ -165,8 +165,8 @@ Transitions: start → requesting; first token → streaming; normal end → com
 
 ### Reader text layer
 
-- The reader rebuilds the text layer from scratch whenever the viewport changes (zoom, fit-width reflow, app-window resize): the previous layer is cleared before the new one renders, then the selection sentinel is reinstalled. This removes the duplicate-span accumulation and stale anchors that exist today.
-- Viewport changes explicitly clear the selection and the action; the translation window is unaffected (it is viewport-fixed).
+- The reader rebuilds the text layer from scratch whenever the page viewport changes (zoom, fit-width reflow, or an app-window resize that changes the fit scale): the previous layer is cleared before the new one renders, then the selection sentinel is reinstalled. This removes the duplicate-span accumulation and stale anchors that exist today.
+- Those viewport changes explicitly clear the selection and the action; an app-window resize that does not change the page layout re-measures the live selection and repositions the action instead. The translation window is unaffected (it is viewport-fixed).
 
 ### Platform interface change
 
@@ -192,6 +192,8 @@ Three seams, extending the seams already established by spec 0001. No other unit
 **Not automatically tested:** React layout, drag/resize pointer arithmetic, auto-follow scrolling, outside-click and Escape wiring, visual states, and localization strings. These are covered by the review harness, the review inventory and a manual desktop check.
 
 **Acceptance evidence before merge:** the unit suite green (existing tests plus the new session, transport and placement tests); typecheck and production build; the extended Chrome selection harness green on both sample documents; the browser window/streaming walkthrough green; a desktop run against the local mock provider showing token-by-token growth and no false 30-second cap; and a manual desktop check with the real DeepSeek key covering the action while scrolling, streaming, pinning across a second translation, close/unpin and partial-stop behaviour. Spec 0001 and the project README updated so the documented behaviour matches.
+
+**Acceptance status recorded for ticket 05 (2026-11-29).** The unit suite (89 tests across 8 files), typecheck, production build, the selection harness (28/28 on both sample documents), the window harness (28/28), the streaming harness (7/7) and the 20-state review capture are recorded in `app/README.md`; the desktop Electron + local mock-provider fast/slow evidence comes from ticket 04. The manual real-DeepSeek desktop check remains outstanding as the user's post-integration merge gate.
 
 ## Out of Scope
 

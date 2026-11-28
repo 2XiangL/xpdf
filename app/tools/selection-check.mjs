@@ -38,9 +38,9 @@
 //  12 action-after-keyboard-selection   a keyboard-extended selection raises
 //                        the action without a pointer release.
 //  13 translate-consumes  pressing the action consumes the selection and
-//                        opens the existing translation card.
+//                        opens the floating translation window.
 //  14 translate-shortcut-consumes   Ctrl+Shift+E consumes the selection from
-//                        the keyboard and opens the same card.
+//                        the keyboard and opens the same window.
 //
 // Env: XPDF_URL (only this page instead of both samples), XPDF_READY,
 //      XPDF_CDP_PORT (default 9415), XPDF_STEP (px per mouse move, default 10),
@@ -548,7 +548,7 @@ async function scenarioTranslateShortcut(cdp) {
     await cdp.waitFor(
       "Boolean(document.querySelector('[data-testid=\"translation-card\"]'))",
       8000,
-      'translation card',
+      'translation window',
     );
     card = await cdp.evaluate(
       "(() => { const card = document.querySelector('[data-testid=\"translation-card\"]'); return card ? { status: card.dataset.cardStatus ?? null } : null; })()",
@@ -563,7 +563,7 @@ async function scenarioTranslateShortcut(cdp) {
   record(
     'translate-shortcut-consumes',
     ok,
-    `selection ${snapBefore.len} chars before; translation card ${card ? `opened (${card.status})` : 'missing'}; selection ${snap.collapsed ? 'consumed' : 'still present'}; action ${action === null ? 'removed' : 'still present'}`,
+    `selection ${snapBefore.len} chars before; translation window ${card ? `opened (${card.status})` : 'missing'}; selection ${snap.collapsed ? 'consumed' : 'still present'}; action ${action === null ? 'removed' : 'still present'}`,
   );
   return ok;
 }
@@ -657,7 +657,7 @@ async function scenarioTranslateConsumes(cdp) {
     await cdp.waitFor(
       "Boolean(document.querySelector('[data-testid=\"translation-card\"]'))",
       8000,
-      'translation card',
+      'translation window',
     );
     card = await cdp.evaluate(
       "(() => { const card = document.querySelector('[data-testid=\"translation-card\"]'); return card ? { status: card.dataset.cardStatus ?? null } : null; })()",
@@ -672,7 +672,7 @@ async function scenarioTranslateConsumes(cdp) {
   record(
     'translate-consumes',
     ok,
-    `action pressed=${pressed}; selection ${snap.collapsed ? 'consumed' : `still ${snap.len} chars`}; action ${actionAfter === null ? 'removed' : 'still present'}; translation card ${card ? `opened (${card.status})` : 'missing'}`,
+    `action pressed=${pressed}; selection ${snap.collapsed ? 'consumed' : `still ${snap.len} chars`}; action ${actionAfter === null ? 'removed' : 'still present'}; translation window ${card ? `opened (${card.status})` : 'missing'}`,
   );
   return ok;
 }
