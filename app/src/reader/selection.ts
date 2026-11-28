@@ -1,5 +1,6 @@
 import { getPageLines } from '@/pdf/pageTextRegistry';
 import { paragraphAt } from '@/pdf/text';
+import { selectionEndRect, type SelectionRect } from './selectionPlacement';
 
 export interface PendingSelection {
   text: string;
@@ -12,6 +13,12 @@ export interface PendingSelection {
     width: number;
     height: number;
   } | null;
+  /**
+   * The last selected line in reader scroll coordinates, for placing the
+   * Translate action at the selection's end. Null when the ranges had no
+   * drawable line (or the reader scroller is unavailable).
+   */
+  endRect: SelectionRect | null;
 }
 
 function closestPage(node: Node | null, content: HTMLElement): HTMLElement | null {
@@ -26,9 +33,27 @@ function closestPage(node: Node | null, content: HTMLElement): HTMLElement | nul
   return null;
 }
 
+/**
+ * Converts a client rect into the reader scroller's scroll coordinates: the
+ * space the selection lives in, unaffected by how far the reader is scrolled.
+ */
+function toScrollRect(
+  rect: SelectionRect,
+  scroller: HTMLElement,
+  scrollerRect: { left: number; top: number },
+): SelectionRect {
+  return {
+    left: rect.left - scrollerRect.left + scroller.scrollLeft,
+    top: rect.top - scrollerRect.top + scroller.scrollTop,
+    right: rect.right - scrollerRect.left + scroller.scrollLeft,
+    bottom: rect.bottom - scrollerRect.top + scroller.scrollTop,
+  };
+}
+
 export function readSelection(
   content: HTMLElement,
   docId: string,
+  scroller: HTMLElement | null,
 ): PendingSelection | null {
   const selection = window.getSelection();
   if (!selection || selection.isCollapsed || selection.rangeCount === 0) return null;
@@ -45,10 +70,10 @@ export function readSelection(
 
   const contentRect = content.getBoundingClientRect();
   const pageRect = startPage.getBoundingClientRect();
-  const rects = Array.from(range.getClientRects()).filter(
+  const rangeRects = Array.from(range.getClientRects()).filter(
     (rect) => rect.width > 1 && rect.height > 1,
   );
-  const firstRect = rects[0];
+  const firstRect = rangeRects[0];
 
   let anchor: PendingSelection['anchor'] = null;
   if (firstRect) {
@@ -67,6 +92,20 @@ export function readSelection(
     };
   }
 
+  const scrollerRect = scroller?.getBoundingClientRect() ?? null;
+  const endClientRect = selectionEndRect(
+    rangeRects.map((rect) => ({
+      left: rect.left,
+      top: rect.top,
+      right: rect.right,
+      bottom: rect.bottom,
+    })),
+  );
+  const endRect =
+    endClientRect && scroller && scrollerRect
+      ? toScrollRect(endClientRect, scroller, scrollerRect)
+      : null;
+
   let paragraph: string | null = null;
   if (!spansPages && firstRect) {
     const lines = getPageLines(docId, startIndex);
@@ -76,7 +115,7 @@ export function readSelection(
     }
   }
 
-  return { text, pageIndex: startIndex, spansPages, paragraph, anchor };
+  return { text, pageIndex: startIndex, spansPages, paragraph, anchor, endRect };
 }
 
 export function clearDomSelection(): void {
