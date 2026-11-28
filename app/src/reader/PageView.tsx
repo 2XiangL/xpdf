@@ -72,6 +72,10 @@ export function PageView({
     if (!visible || !page || !viewport || !canvas || !textContainer) return;
 
     let cancelled = false;
+    // A viewport change rebuilds the layer from scratch. Appending a second
+    // pdf.js TextLayer into the existing container (as this used to) leaves the
+    // old spans behind, so text is duplicated and selection anchors go stale.
+    textContainer.replaceChildren();
     const ratio = window.devicePixelRatio || 1;
     canvas.width = Math.floor(viewport.width * ratio);
     canvas.height = Math.floor(viewport.height * ratio);
