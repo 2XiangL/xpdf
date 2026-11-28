@@ -1,6 +1,6 @@
 # Spec — AI-first PDF reader with select-to-translate (MVP)
 
-**Status:** Draft — awaiting seam confirmation and issue-tracker publication
+**Status:** Shipped (MVP). Revised by `docs/specs/0002-floating-translation-window.md` — selection action, translation surface, pin mode, stopped-state behaviour, zoom handling and streaming transport. Sections below marked *superseded* are kept for history.
 **Date:** 2026-11-27
 **Working title:** XPDF
 **Reference:** `docs/reference/UPDF-SPEC.md` (inspiration for the reader shell; not a compatibility target)
@@ -26,7 +26,7 @@ A desktop PDF reader (Electron at MVP completion) whose interface is a clean, de
 
 - **Home** shows recent documents, a "continue reading" entry, whether AI is configured, and a way to open a file.
 - **Reader** opens documents in tabs, with continuous scrolling, zoom, page navigation, a thumbnails/outline sidebar, and find-in-document. Text is selectable.
-- Selecting text raises a one-action mini-toolbar. Choosing **Translate** streams a translation from the active AI profile into a card anchored at the selection. The card shows the translation (with a "show original" toggle) and can be copied or **pinned**, which turns it into a draggable, resizable panel that stays on screen while I scroll, change pages, or switch tabs.
+- Selecting text raises a one-action Translate button near the end of the selection; it stays available while the selection exists. Choosing **Translate** streams a translation from the active AI profile into a floating, draggable window that stays put while I scroll. Pinning turns that window into a persistent stage: later translations stream into the same window, and outside clicks no longer dismiss it. Windows can be copied from, expanded to show the original, stopped, retried, resized and moved.
 - **Settings** manages named AI profiles — OpenAI Chat Completions, OpenAI Responses, Anthropic Messages, and any OpenAI-compatible endpoint, with presets (DeepSeek first) that fill in protocol and base URL, plus a model, custom instructions, model-list fetching, and a connection test. Settings also carry the default profile, target language (Simplified Chinese or English), and translation context mode (paragraph or selection only). The UI runs in Simplified Chinese by default, English optionally.
 - Nothing about the document is modified. Nothing is sent anywhere except on an explicit translate, model-fetch, or connection-test request. Only the selected text, an optional surrounding paragraph, and the document title leave the machine.
 
@@ -139,36 +139,36 @@ The MVP ships in two phases; the renderer is written once.
 ### Selection and translation interaction
 
 - A selection produces a mini-toolbar with one action (Translate) plus a keyboard shortcut. The mini-toolbar is suppressed for empty selections and selections without text.
-- The mini-toolbar anchors just above the selection (below if there is no room), clamped to the viewport. It dismisses on click-away, Escape, or scroll.
+- The Translate action anchors at the selection's *end*, below the last selected line and flipped above when there is no room, clamped to the reader viewport. It stays visible while the selection exists — including during scrolling — and is dismissed only when the selection is cleared, or after Translate consumes it.
 - Triggering translate builds a translation input from: the selected text, the enclosing paragraph as context (in paragraph mode), the document title, the active profile, the target language, and the profile's custom instructions.
-- One translation request may be in flight globally. A new selection aborts the previous request and re-anchors the card.
-- The card is anchored to the selection rects; it prefers below, flips above when needed, and is clamped to the viewport. The card has a max height (~40% of the viewport) and scrolls internally as text streams.
-- The card shows: the translation (streaming with a caret), a footer with provider/model/target-language label, and actions Copy, Show original, Retry (error state only), Stop (streaming only), Pin.
+- One translation request may be in flight globally. A new selection aborts the previous request and replaces the window or its content.
+- The translation opens as a floating window in viewport coordinates, near the selection's end and clamped to the app window; scrolling never moves it. The window has two persistence modes, transient and pinned (see 0002).
+- The card shows: the translation (streaming with a caret), a footer with provider/model/target-language label, and actions Copy, Show original, Retry (stopped and error states), Stop (requesting and streaming), Pin, Close.
 - "Show original" expands the exact selected source text inside the card; default is off (translation only).
-- Pinning converts the card into a floating panel inside the app window: draggable, resizable, remembering position/size for the session. A pinned panel survives scrolling, page changes, tab switches, and closing the source tab. One pinned panel at a time; pinning a new translation replaces the previous panel.
-- Unpinning is available only when the source selection is still on the current page and in view; it returns the card to anchored mode. Otherwise the panel can only be closed.
-- Click-away and Escape dismiss an anchored card. They never dismiss a pinned panel.
-- Cross-page selections are allowed but use selection text only: no paragraph context is sent, and the card anchors at the first visible selection rect on the current page.
-- No underline markers, no highlights, no annotations, and no translation history exist in the MVP. When the card closes, that translation is gone. The pinned panel is the only persistent surface, and only for the session.
+- Pinning turns the window into a persistent stage inside the app window: draggable and resizable, remembering position and size for the session, surviving scrolling, page changes, tab switches, document switches and closing the source tab. New translations stream into the same stage at the same geometry. One translation window exists at a time.
+- Unpinning returns the window to transient mode at the same position and size; it no longer depends on the source selection being visible. Closing the pinned window ends pin mode.
+- Click-away and Escape dismiss a transient window only; they never dismiss a pinned stage.
+- Cross-page selections are allowed but use selection text only: no paragraph context is sent, and the action and window position come from the selection's end.
+- No underline markers, no highlights, no annotations, and no translation history exist in the MVP. When the window closes, that translation is gone. The pinned stage is the only persistent surface, and only for the session.
 - Copy copies the translation text and shows a toast confirmation.
 - The mini-toolbar and card never appear for selections in UI chrome, sidebar, or settings.
 
 ### Translation card state machine
 
-One card exists at a time (anchored or pinned). States:
+*Superseded by 0002.* One floating translation window exists at a time in one of two persistence modes: transient (dismissible by outside click, Escape, close or replacement) and pinned (ignores outside click and Escape, survives tab/document switches, receives later translations). Per-translation states:
 
 | State | Entered when | What the user sees | Exits |
 |---|---|---|---|
-| hidden | no active translation | nothing | selection → requesting |
-| requesting | translate triggered, no bytes yet | source excerpt or placeholder, spinner, Cancel | first delta → streaming; error → error; cancel → hidden |
-| streaming | deltas arriving | growing text, caret, Stop | completion → complete; error → error; cancel → hidden |
-| complete | stream ended | full translation, Copy, Show original, Pin | new selection → requesting; dismiss → hidden |
-| error | provider/network/limit failure | localized message, details, Retry, Open settings when config-related | Retry → requesting; dismiss → hidden |
-| pinned | pin pressed in any state | floating panel with same content and actions | close → hidden; replacement pin → pinned (new content) |
+| hidden | no active translation | nothing | translate → requesting |
+| requesting | translate triggered, no bytes yet | window open, waiting indicator, Stop | first delta → streaming; stop → stopped; error → error; close → hidden |
+| streaming | deltas arriving | growing text, caret, Stop | completion → complete; stop → stopped; error → error; close → hidden |
+| complete | stream ended | full translation, Copy, Show original, Pin | new translation → requesting; dismiss/close as the mode allows |
+| error | provider/network/limit failure, partial text retained | localized message, details, partial text, Retry, Open settings when config-related | Retry → requesting; close as the mode allows |
+| stopped | user pressed Stop, partial text retained | partial text, stopped notice, Retry, Copy | Retry → requesting; close as the mode allows |
 
-- Requesting/streaming/complete/error all render the same content container, so pinning mid-stream keeps the live stream.
+- Requesting, streaming, complete, stopped and error all render the same content container, so pinning mid-stream keeps the live stream and stopping or failing keeps the partial text in place.
 - Starting a new translation while one is active aborts the old request; no confirmation.
-- Closing the last document or exiting the app destroys an anchored or pinned card (translations are session-only).
+- Closing the last document discards the translation and ends pin mode; quitting the app resets everything (translations and pin state are session-only).
 
 ### AI profiles, providers and protocols
 
@@ -219,7 +219,7 @@ Every failure maps to a user-facing category with a stable message and a recover
 - **Connection** — network failure or timeout: message + Retry.
 - **Payload/limit** — 413 or request too large: message, no retry.
 - **Protocol** — unparseable stream or empty response: message + Retry.
-- **Cancelled** — user stop or superseding selection: silent, no card error state.
+- **Cancelled** — a superseded selection or a closed window: silent, no card error state. A user-initiated Stop is not an error: it keeps the partial text with a stopped status and Retry.
 
 Provider error text is shown in a collapsible details area (truncated), not translated.
 
@@ -243,7 +243,7 @@ The renderer talks to the host only through one platform adapter:
 
 Provider protocol logic (request mapping and stream parsing) lives above the transport and is environment-agnostic, so both phases share it.
 
-Electron IPC surface is intentionally narrow: stream start (returns a request id), stream events (delta, done, error), cancel, test connection, list models, settings read/write, open document dialog, window controls. Request ids correlate streams so cancellation is exact.
+Electron IPC surface is intentionally narrow: stream start (fire-and-forget, so deltas reach the renderer as they arrive), stream events (delta, done, error), cancel, test connection, list models, settings read/write, open document dialog, window controls. Request ids correlate streams so cancellation is exact.
 
 ### Persistence
 
@@ -291,13 +291,13 @@ Electron IPC surface is intentionally narrow: stream start (returns a request id
 
 - Phase 1 review inventory: Home (populated and empty), Reader (single and multiple tabs, sidebar tabs, find), selection + mini-toolbar, card (requesting, streaming, complete, error, pinned floating), Settings (AI profile list, add/edit with presets, model picker, test connection; General: language, target language, context mode; About), plus edge states (no provider configured, over-long selection, cross-page selection, no outline).
 - Delivery for review: a running dev server URL plus screenshots of each inventory item and state.
-- Phase 2 acceptance: with a real DeepSeek key entered in Settings, selecting text in a real PDF and pressing Translate streams an accurate Chinese or English translation into the card, with cancellation, error recovery and pinning all working.
+- Phase 2 acceptance: with a real DeepSeek key entered in Settings, selecting text in a real PDF and pressing Translate streams an accurate Chinese or English translation token by token into the floating window, with cancellation, partial-stop retention, error recovery and pinning across a second translation, and the selection action surviving scrolling (see 0002).
 
 ## Testing Decisions
 
 A good test here exercises **external behavior at a seam** with deterministic inputs: given a profile, a selection and a scripted provider response, assert what the user-observable stream and error classification become. Tests do not assert internal structure, component markup, CSS, or implementation call sequences; no snapshot tests of UI; no mocking of our own modules — only the transport is faked. The single exception is seam 3 below, where the DOM contract *is* the behaviour under test: a browser-engine quirk in caret resolution cannot be observed through any other interface.
 
-Three seams, proposed and agreed before implementation; no others.
+Three seams, proposed and agreed before implementation; 0002 extends the translation and platform seams and adds the selection-action seam, and adds a real-engine review harness. See 0002 for the current seam definitions.
 
 1. **Translation seam (primary and highest).** The translation service accepts a profile, settings, document title and selection information, and produces a stream of translation events (delta, complete, error-cancelled). Below it sits a transport abstraction that yields decoded provider bytes. Tests drive the service with a fake transport replaying fixture SSE streams, covering: request mapping for each protocol, prompt content for paragraph vs selection-only context, delta accumulation, arbitrary chunk boundaries (including events split across chunks), cancellation, empty responses, and each error category. Selection-to-paragraph extraction is covered through this seam by feeding fixture text items, since it determines what is sent.
 
@@ -309,7 +309,7 @@ Modules tested: translation service and protocol adapters (seam 1); platform imp
 
 Prior art: none — this is a greenfield codebase with no test conventions yet. Vitest is the runner; fixtures are sanitized, hand-authored SSE transcripts per protocol. The contract-suite pattern for the platform seam is the only structural convention worth establishing now.
 
-Manual verification for phase 2: a smoke script against a real DeepSeek profile (user-supplied key entered in the UI, never committed), verifying stream, cancel, error recovery and pinned-panel persistence within the session.
+Manual verification for phase 2: a smoke script against a real DeepSeek profile (user-supplied key entered in the UI, never committed), verifying streaming, cancel and partial retention, error recovery and pinned-stage persistence — including pin surviving a second translation — within the session (see 0002).
 
 ## Out of Scope
 
@@ -328,7 +328,7 @@ Manual verification for phase 2: a smoke script against a real DeepSeek profile 
 
 ## Further Notes
 
-**Vocabulary.** *Profile* — one named AI endpoint configuration. *Preset* — a starting point that fills protocol and base URL for a known provider. *Protocol* — the wire format (Chat Completions, Responses, Anthropic Messages). *Context mode* — whether the enclosing paragraph is sent alongside the selection. *Card* — the anchored translation surface. *Pinned panel* — the detached, floating translation surface. *Selection* — the text and geometry the user highlighted.
+**Vocabulary.** *Profile* — one named AI endpoint configuration. *Preset* — a starting point that fills protocol and base URL for a known provider. *Protocol* — the wire format (Chat Completions, Responses, Anthropic Messages). *Context mode* — whether the enclosing paragraph is sent alongside the selection. *Selection action* — the Translate button shown at the end of the active PDF selection. *Floating translation window* — the single draggable, resizable translation surface in viewport coordinates. *Transient mode* and *pinned stage* — the window's two persistence modes. *Selection* — the text and geometry the user highlighted.
 
 **Why two phases.** The design is the risky part; the network is comparatively mechanical. Phase 1 makes every UI decision reviewable with zero keys and zero network, and forces the platform seam to exist before Electron can hide it. Phase 2 then swaps implementations rather than inventing architecture.
 
@@ -342,6 +342,6 @@ Manual verification for phase 2: a smoke script against a real DeepSeek profile 
 - Keys and secrets: phase 2 must keep keys out of the renderer, the settings file and logs.
 - The mock demo control must not leak into the production build.
 
-**Process note.** The project has no issue tracker, remote, triage labels or tracker configuration yet. The spec cannot be published or labeled `ready-for-agent` until the project's tracker and triage vocabulary are set up (the setup skill provides both). Until then this document is the working source of truth.
+**Process note.** The project has no external issue tracker, remote, triage labels or tracker configuration. Specs in `docs/specs/` plus the local ticket area are the working source of truth; this document remains the MVP record and its successor 0002 is the current contract for the selection action, translation surface and streaming transport.
 
 **Reference.** The reverse-engineered UPDF specification informs the reader shell's information architecture (Home, tabs, sidebar tools, settings categories) and the shape of the AI surfaces. It is not a compatibility target; we deliberately diverge on persistence (no history), annotations (none), and translation surface (in-app pinned panel).
