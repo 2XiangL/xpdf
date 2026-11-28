@@ -4,13 +4,13 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] The action appears at the selection's end after drag, double-click and keyboard selection, below the last line and flipped above when there is no room, clamped inside the reader viewport.
-- [ ] Wheel and page scrolling with a live selection reposition and re-clamp the action; the selection highlight and the action remain until the selection is cleared.
-- [ ] A click that collapses the selection, Escape, tab or document switch, leaving the reader and zoom all clear the selection and the action; no action appears for empty, non-text or chrome selections.
-- [ ] Zoom and fit-width reflow leave a single clean text layer (no duplicated spans) and selection remains usable afterwards.
-- [ ] Pressing the action or the existing shortcut consumes the selection and still opens today's translation card.
-- [ ] The placement resolver has unit tests for below, flip, horizontal clamp, off-screen end and multi-line cases.
-- [ ] The Chrome CDP selection harness (with its CDP client extracted for reuse) verifies the drag, scroll-persistence and clear scenarios on both sample documents, and passes.
-- [ ] Typecheck and production build pass; existing tests stay green.
+- [x] The action appears at the selection's end after drag, double-click and keyboard selection, below the last line and flipped above when there is no room, clamped inside the reader viewport.
+- [x] Wheel and page scrolling with a live selection reposition and re-clamp the action; the selection highlight and the action remain until the selection is cleared.
+- [x] A click that collapses the selection, Escape, tab or document switch, leaving the reader and zoom all clear the selection and the action; no action appears for empty, non-text or chrome selections.
+- [x] Zoom and fit-width reflow leave a single clean text layer (no duplicated spans) and selection remains usable afterwards.
+- [x] Pressing the action or the existing shortcut consumes the selection and still opens today's translation card.
+- [x] The placement resolver has unit tests for below, flip, horizontal clamp, off-screen end and multi-line cases.
+- [x] The Chrome CDP selection harness (with its CDP client extracted for reuse) verifies the drag, scroll-persistence and clear scenarios on both sample documents, and passes.
+- [x] Typecheck and production build pass; existing tests stay green.
