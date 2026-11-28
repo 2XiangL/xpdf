@@ -10,7 +10,7 @@ import { adapterFor, type BuiltRequest } from '@/providers/protocols';
 import { useDemoStore } from './demo';
 
 const MOCK_MODELS: Record<string, string[]> = {
-  deepseek: ['deepseek-chat', 'deepseek-reasoner'],
+  deepseek: ['deepseek-flash', 'deepseek-v4-pro'],
   'openai-chat': ['gpt-4.1-mini', 'gpt-4.1', 'gpt-4o-mini'],
   'openai-responses': ['gpt-4.1-mini', 'gpt-4.1', 'o4-mini'],
   anthropic: ['claude-sonnet-4-5', 'claude-haiku-4-5'],

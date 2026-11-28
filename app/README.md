@@ -13,8 +13,9 @@ Verified:
 - 32 automated tests: protocol request/stream mapping for all three protocols, translation prompt + service + error taxonomy, browser platform contract, Electron platform contract.
 - Browser UI walkthrough: home, reader, selection, translation card, pinned panel, settings.
 - Desktop end-to-end against a local OpenAI-compatible mock provider: the main process injects the stored key, streams SSE back over IPC, and the renderer parses it; key hints round-trip through OS credential protection.
+- Desktop end-to-end against the **real DeepSeek API**: model fetch returned `deepseek-flash` / `deepseek-v4-pro`, Test Connection reported `连接成功 · 196 ms · deepseek-flash`, and a selected sentence translated into the card (`论注意力、翻译，以及让页面保持在眼前`, provider label `DeepSeek · deepseek-flash`), with show-original and pinning working.
 
-Not yet verified: a real DeepSeek (or OpenAI / Anthropic) endpoint. That needs a key entered in Settings → AI; the whole pipeline is the same one exercised by the local mock provider.
+The DeepSeek preset now defaults to `deepseek-flash`, the current model id returned by the API. OpenAI Responses and Anthropic Messages are covered by fixtures and share the same transport path, but have not been exercised against live endpoints.
 
 ## Commands
 
@@ -57,7 +58,7 @@ Review deep links in dev mode: `/?sample=sample-en`, `/?sample=sample-long`, `/?
 
 ## Known gaps and deviations
 
-- **Real provider endpoints are unverified until a key is supplied.** The local mock provider exercises transport, key injection, SSE streaming, cancellation plumbing and pinning; a real DeepSeek/OpenAI/Anthropic request is the one acceptance item left.
+- **Live-endpoint coverage**: DeepSeek has been exercised against the real API; OpenAI Responses and Anthropic Messages remain fixture-tested (same transport path).
 - **Find is page-level**: it counts pages containing a match and highlights matches on the navigated page, rather than counting every occurrence across the document.
 - **Card placement**: the anchored card always opens below the selection and is clipped to the scrolled content; it does not flip above the selection. Unpinning is always offered, even when the source selection is no longer on the current page.
 - **One translation surface at a time**: starting a new translation replaces a pinned panel instead of leaving it open alongside a new anchored card.

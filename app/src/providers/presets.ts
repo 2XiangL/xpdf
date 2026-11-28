@@ -16,7 +16,7 @@ export const PROVIDER_PRESETS: ProviderPreset[] = [
     label: 'DeepSeek',
     protocol: 'openai-chat',
     baseUrl: 'https://api.deepseek.com/v1',
-    suggestedModel: 'deepseek-chat',
+    suggestedModel: 'deepseek-flash',
   },
   {
     id: 'openai-chat',

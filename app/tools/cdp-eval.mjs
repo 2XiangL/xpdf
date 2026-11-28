@@ -1,6 +1,9 @@
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 
 const PORT = Number(process.env.XPDF_CDP_PORT ?? 9334);
+const OUT_DIR = process.env.XPDF_SHOTS ?? '.screenshots';
 
 async function findPage() {
   const response = await fetch(`http://127.0.0.1:${PORT}/json/list`);
@@ -66,11 +69,18 @@ async function evaluate(expression) {
 
 await send('Runtime.enable');
 await send('Log.enable');
+await send('Page.enable');
 const steps = JSON.parse(process.argv[2] ?? '[]');
 for (const step of steps) {
   if (typeof step === 'string') {
     console.log('eval:', step.slice(0, 120));
     console.log(await evaluate(step));
+  } else if (step && typeof step === 'object' && step.screenshot) {
+    const shot = await send('Page.captureScreenshot', { format: 'png' });
+    mkdirSync(OUT_DIR, { recursive: true });
+    const file = join(OUT_DIR, step.screenshot);
+    writeFileSync(file, Buffer.from(shot.data, 'base64'));
+    console.log('screenshot:', file);
   } else if (step && typeof step === 'object' && step.wait) {
     await sleep(step.wait);
   }

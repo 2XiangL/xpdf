@@ -25,10 +25,10 @@ Tickets are dependency-ordered, blockers first. A ticket may start only when eve
 | 15 | Frameless window chrome and geometry | 14 | done |
 | 16 | Secure settings and secrets in Electron | 14 | done |
 | 17 | Real provider calls in the main process | 16 | done |
-| 18 | MVP acceptance pass | 15, 17 | done, except a live third-party key check still to be run by the user |
+| 18 | MVP acceptance pass | 15, 17 | done |
 
 Implementation commits:
 
 - `612a5df` — phase 1 (tickets 01–13): reader, translation card, AI settings, mock AI, tests, sample PDFs.
 - `6bc2f57` — phase 2 (tickets 14–17): Electron shell, IPC transport, OS-protected keys, frameless window, local-provider verification.
-- Ticket 18: verified end-to-end in Electron against a local OpenAI-compatible mock provider (streaming, key injection, cancellation-capable transport, pinning). A real DeepSeek key has not been entered yet; that is the one remaining acceptance item the user must run.
+- Ticket 18 acceptance run against the real DeepSeek API: model fetch (`deepseek-flash`, `deepseek-v4-pro`), connection test (`连接成功 · 196 ms · deepseek-flash`), select → translate (`论注意力、翻译，以及让页面保持在眼前`), show-original, and pin all verified in the production Electron build. The DeepSeek preset now defaults to `deepseek-flash`.
