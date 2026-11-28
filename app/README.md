@@ -1,21 +1,36 @@
 # XPDF — AI-first PDF reader (MVP)
 
-Select text in a PDF, translate it with the AI provider you configured, and keep the result in a floating panel. The reader is local-only: documents are never uploaded, and nothing leaves the machine except an explicit translate / model-list / connection-test request.
+Select text in a PDF, translate it with the AI provider you configured, and keep the result in a floating translation window. The reader is local-only: documents are never uploaded, and nothing leaves the machine except an explicit translate / model-list / connection-test request.
 
-Spec: [`docs/specs/0001-ai-pdf-reader-mvp.md`](../docs/specs/0001-ai-pdf-reader-mvp.md) · Tickets: [`.scratch/ai-pdf-reader-mvp/`](../.scratch/ai-pdf-reader-mvp/)
+Specs: [MVP](../docs/specs/0001-ai-pdf-reader-mvp.md) · [selection action and floating translation window](../docs/specs/0002-floating-translation-window.md) · Tickets: [MVP](../.scratch/ai-pdf-reader-mvp/) · [floating window](../.scratch/floating-translation-window/)
 
 ## Status
 
-Phase 1 (browser-rendered, mocked AI) and phase 2 (Electron shell, main-process provider calls, OS-protected keys) are implemented.
+Phase 1 (browser-rendered, mocked AI) and phase 2 (Electron shell, main-process provider calls, OS-protected keys) are implemented. The floating-window revision in spec 0002 also ships:
 
-Verified:
+- **Selection action.** A Translate action appears at the end of the live PDF selection: below the last selected line, flipped above when there is no room, clamped inside the reader viewport. It follows the selection while the reader scrolls and re-clamps to the nearest edge when the end leaves the viewport; it is dismissed only when the selection is cleared (click-away, Escape, leaving the reader, switching documents, or zooming). Translate or Ctrl+Shift+E consumes the selection.
+- **One floating window, two modes.** Results stream into a viewport-fixed window that survives scroll, zoom and app-window resize. Transient mode dismisses on outside click, Escape, close or a new translation. Pinning turns it into a session-scoped stage that ignores outside clicks and Escape, survives tab and document switches, hides on Home and Settings and is restored when the reader returns; later translations replace the content at the same position and size. Unpin returns it to transient, close ends pin mode, and closing the last document resets both.
+- **Partial results survive interruption.** Requesting, streaming, complete, stopped and error are explicit states. Stop keeps the received text with a stopped notice and Retry; a mid-stream failure keeps the text with a localized error and Retry; Copy copies partial output. Streaming text follows the newest token while the reader is at the bottom and stops following when scrolled up.
+- **Real streaming transport.** Desktop stream start is fire-and-forget: the main process emits provider bytes as chunk events while reading, and the renderer consumes delta/done/error events keyed by request id. Provider idleness is judged per token (30 s) with a 120 s overall limit, instead of the old accidental total cap.
+- **Clean text layer.** Zoom and fit-width reflow rebuild the PDF.js text layer instead of appending to it, reinstall the single selection sentinel, and clear the selection.
 
-- 43 automated tests: protocol request/stream mapping for all three protocols, translation prompt + service + error taxonomy, browser platform contract, Electron platform contract, and the text-layer selection sentinel's DOM contract (overlay path on engines without the quirk, caret-parking path on Chromium below 148).
-- Browser UI walkthrough: home, reader, selection, translation card, pinned panel, settings.
-- Desktop end-to-end against a local OpenAI-compatible mock provider: the main process injects the stored key, streams SSE back over IPC, and the renderer parses it; key hints round-trip through OS credential protection.
-- Desktop end-to-end against the **real DeepSeek API**: model fetch returned `deepseek-flash` / `deepseek-v4-pro`, Test Connection reported `连接成功 · 196 ms · deepseek-flash`, and a selected sentence translated into the card (`论注意力、翻译，以及让页面保持在眼前`, provider label `DeepSeek · deepseek-flash`), with show-original and pinning working.
+## Verified
 
-The DeepSeek preset now defaults to `deepseek-flash`, the current model id returned by the API. OpenAI Responses and Anthropic Messages are covered by fixtures and share the same transport path, but have not been exercised against live endpoints.
+Automated and browser evidence recorded on 2026-11-29:
+
+- **Unit suite:** 89 tests in 8 files, all green — protocol request/stream mapping for all three protocols (12), translation prompt/service/error taxonomy/per-token timeouts (13), DOM-free translation session (25), selection-action placement resolver (9), renderer Electron stream adapter (9), main-process stream loop with a fake fetch (6), browser platform contract (4), and the text-layer selection sentinel DOM contract (11).
+- **Typecheck:** `node node_modules/typescript/bin/tsc --noEmit` clean.
+- **Production build:** `node node_modules/vite/bin/vite.js build` clean; Vite reports only the existing >500 kB chunk warning (PDF.js worker plus the app bundle).
+- **Real-engine selection harness:** 28/28 scenarios on the two sample documents (14 per sample: 4 sentinel gestures plus 10 selection-action scenarios), in headless Chrome 158.
+- **Real-engine window harness:** 28/28 checks on both samples — opens near the action, fixed on scroll/zoom/app resize, transient outside-click dismissal, pinned ignores outside click and Escape, pin inheritance across a second translation, unpin geometry, close ends pin mode, Stop/Retry partial text, resize/drag clamping.
+- **Real-engine streaming harness:** 7/7 on the browser mock with the slow demo state — requesting -> streaming -> complete, 55 growing polls across 8.3 s of streaming, auto-follow at the bottom, following stops on scroll-up and resumes at the bottom.
+- **Review walkthrough:** `pnpm capture:ui` writes the 18-screenshot inventory listed under Review inventory.
+- **Desktop Electron + local mock provider:** ticket 04 recorded fast and slow runs showing token-by-token growth and no false 30-second cap. That evidence was not re-run for this documentation ticket.
+- **Desktop real DeepSeek:** the earlier MVP card flow was verified against the live API (model fetch returned `deepseek-flash` / `deepseek-v4-pro`; Test Connection reported `连接成功 · 196 ms · deepseek-flash`; a selected sentence translated with provider label `DeepSeek · deepseek-flash`). The floating-window revision has not yet been re-run against a live endpoint.
+
+The DeepSeek preset defaults to `deepseek-flash`, the current model id returned by the API. OpenAI Responses and Anthropic Messages are covered by fixtures and share the same transport path, but have not been exercised against live endpoints.
+
+**Outstanding merge gate:** the manual desktop check with a real DeepSeek key on the new surface — selection action while scrolling, token-by-token streaming, pinning across a second translation, close/unpin, and partial Stop — is not recorded as done. It is the user's post-integration gate, not an automated result.
 
 ## Commands
 
@@ -30,10 +45,12 @@ Run from `app/`:
 | `pnpm build` | typecheck + production renderer build |
 | `pnpm electron:dev` | desktop app against the dev server (start `pnpm dev` first) |
 | `pnpm electron:start` | desktop app against the built renderer |
-| `pnpm mock:provider` | local OpenAI-compatible streaming server on `127.0.0.1:8790` (offline end-to-end checks) |
-| `pnpm capture:ui` | drive the web app in headless Chrome and save review screenshots |
+| `pnpm mock:provider` | local OpenAI-compatible streaming server on `127.0.0.1:8790`; `MOCK_PROVIDER_DELAY_MS` (default 50) sets chunk spacing for fast/slow desktop runs |
+| `pnpm capture:ui` | drive the web app in headless Chrome and write the review inventory to `.screenshots/`; needs `pnpm dev` running plus Chrome or Edge |
 | `pnpm verify:samples` | validate the generated sample documents |
-| `pnpm check:selection` | drive real mouse selection in headless Chrome and verify text-layer selection (needs `pnpm dev` running, plus Chrome or Edge) |
+| `pnpm check:selection` | 14 real selection + selection-action scenarios per sample document (28 total); needs `pnpm dev` running plus Chrome or Edge |
+| `pnpm check:window` | 14 real window lifecycle checks per sample document (28 total); needs `pnpm dev` running plus Chrome or Edge |
+| `pnpm check:streaming` | 7 real streaming, status-timeline and auto-follow checks; needs `pnpm dev` running plus Chrome or Edge |
 | `pnpm package:win` | build the portable Windows distribution into `release/` (run `pnpm build` first) |
 
 Review deep links in dev mode: `/?sample=sample-en`, `/?sample=sample-long`, `/?route=settings&tab=ai`.
@@ -44,20 +61,46 @@ Review deep links in dev mode: `/?sample=sample-en`, `/?sample=sample-long`, `/?
 
 There is no installer and no code signing in this first cut, so Windows SmartScreen warns on first run, and the app shows the default Electron icon. On hosts where Chromium's sandbox cannot start (this machine is one), launch `XPDF-no-sandbox.cmd` instead of `XPDF.exe`. Profiles, encrypted keys and recents live in `%APPDATA%\XPDF`; set `XPDF_USER_DATA=<dir>` to use another folder. `release/` is gitignored.
 
+## Review inventory
+
+`pnpm capture:ui` seeds a mock OpenAI-chat profile in browser localStorage and uses the dev demo states to walk every state below. Screenshots land in the gitignored repository-root `.screenshots/` directory:
+
+- `01-home.png` — configured Home with the seeded mock profile.
+- `02-reader.png` — sample document open.
+- `03-selection-action-end.png` — Translate at the end of a multi-line selection.
+- `04-selection-action-scrolled.png` — action and selection highlight kept, and the action re-clamped, after wheel scrolling.
+- `05-transient-requesting.png` — transient window in the requesting state.
+- `06-transient-streaming.png` — transient window streaming token by token.
+- `07-transient-stopped.png` — Stop keeps the partial text with the stopped notice and Retry.
+- `08-transient-complete.png` — complete translation.
+- `09-pinned.png` — pinned stage.
+- `10-pinned-reused.png` — a second translation streaming into the same pinned stage at the same geometry.
+- `11-unpinned.png` — Unpin returned the window to transient at the same geometry.
+- `12-settings-pinned-hidden.png` — pinned stage hidden on Settings.
+- `13-reader-pinned-restored.png` — pinned stage restored on returning to the reader.
+- `14-window-closed.png` — closed window; pin mode ended.
+- `15-transient-error.png` — transient window in the localized error state (forced with the auth-error demo state).
+- `16-settings-ai.png` — Settings: AI providers.
+- `17-settings-general.png` — Settings: General, including the demo-state control.
+- `18-reader-long.png` — the 40-page sample document.
+
+The three check harnesses also write state screenshots to the same `.screenshots/` directory (`sample-en-*.png`, `sample-zh-*.png`, `streaming-final.png`). The shared CDP plumbing lives in `tools/cdp-client.mjs`; the capture flow and all three harnesses reuse it.
+
 ## Architecture
 
 - **Renderer** — React 19 + TypeScript + Vite + Tailwind, PDF.js for rendering/text, Zustand for state.
-- **Platform seam** (`src/platform`) — the only host boundary: open document, storage, secrets, AI transport, window controls. Browser implementation for phase 1; Electron implementation for phase 2; both share the same contract tests.
+- **Platform seam** (`src/platform`) — the only host boundary: open document, storage, secrets, AI transport, window controls. The browser mock and the Electron bridge implement it; both share the same contract tests. Transport is event-driven: `streamStart` returns once the host accepts the request, then chunk/done/error events arrive keyed by request id.
 - **Providers** (`src/providers`) — provider presets (DeepSeek first), request mapping and SSE parsing for OpenAI Chat Completions, OpenAI Responses and Anthropic Messages. Environment-agnostic.
-- **Translation** (`src/translation`) — prompt assembly (target language, paragraph/selection context, custom instructions), streaming service with cancellation and error taxonomy, card state machine.
-- **Reader** (`src/reader`, `src/pdf`) — tabs, page rendering, text layer selection (including its `endOfContent` selection sentinel), paragraph extraction for context, thumbnails, outline, find.
-- **Desktop** (`electron/main.cjs`) — frameless window, custom `xpdf://` protocol for the built renderer, JSON storage in the user-data directory, OS-encrypted API keys, and the streaming HTTP transport. The renderer sends request shapes with a key placeholder; the main process injects the key and never returns it.
+- **Translation** (`src/translation`) — prompt assembly (target language, paragraph/selection context, custom instructions); a DOM-free translation session that owns status, accumulated text, error, mode, geometry and session lifecycle; the floating window component; and the streaming service with cancellation, a per-token idle timeout and an overall limit.
+- **Reader** (`src/reader`, `src/pdf`) — tabs, page rendering, the selection action and its placement resolver, text-layer selection (including the `endOfContent` selection sentinel), viewport rebuilds, paragraph extraction for context, thumbnails, outline, find.
+- **Desktop** (`electron/main.cjs`, `electron/provider-stream.cjs`) — frameless window, custom `xpdf://` protocol for the built renderer, JSON storage in the user-data directory, OS-encrypted API keys, and the non-blocking streaming HTTP transport. The renderer sends request shapes with a key placeholder; the main process injects the key and never returns it.
+- **Real-engine tools** (`tools/`) — `cdp-client.mjs` (launch/connect/evaluate/input/screenshot), the three check harnesses, the mock provider and the Electron launcher.
 
 ### Text selection across the text layer
 
 PDF.js text layers are absolutely positioned spans, so the empty area past the end of a line is still part of the `.textLayer` box. Left alone, a drag that leaves the line makes the browser resolve the caret to the layer's block end, and the selection jumps to the end of the page (drag past a heading and the whole page gets selected). `src/pdf/textLayerSelection.ts` installs the same `endOfContent` sentinel that the PDF.js viewer's `TextLayerBuilder` uses: while a drag selection is active the layer carries `selecting`, which the viewer stylesheet uses to stretch the sentinel over the layer, so the empty area no longer resolves to the block end. Chromium versions below 148 additionally get the sentinel parked next to the moving end of the selection and made selectable. The sentinel is only active while the pointer is down, so clicking the empty part of a page still clears a selection.
 
-The reader renders `pdfjsLib.TextLayer` directly and installs the sentinel itself; the low-level layer ships without it, which is what made the original build select the rest of the page. `pnpm check:selection` drives the real gestures in Chrome — drag past a line end and back, drag into a lower line's margin, click-empty to clear, and a cross-page drag. It was red before the fix (a 22-character line drag became 1758 characters two pixels past the line's end) and is green now.
+The reader renders `pdfjsLib.TextLayer` directly and installs the sentinel itself. On every page-viewport rebuild (zoom, fit-width reflow, or an app resize that changes the fit scale) the layer is cleared, rebuilt, and given a fresh sentinel. `pnpm check:selection` drives the real gestures in Chrome/Edge on both sample documents: 14 scenarios per sample, 28 in total. The sentinel scenarios cover drag-past-line-end-and-back, drag-into-a-lower-line's-margin, click-empty-to-clear and a cross-page drag; the selection-action scenarios cover placement at the end, persistence and re-clamping while scrolling, Escape, hiding during a drag, zoom clearing and rebuilding a single layer, a fresh action after zoom, double-click, keyboard selection, and both Translate and Ctrl+Shift+E consuming the selection. It was red before the sentinel fix (a 22-character line drag became 1758 characters two pixels past the line's end) and is green now.
 
 ## Keys and privacy
 
@@ -69,14 +112,14 @@ The reader renders `pdfjsLib.TextLayer` directly and installs the sentinel itsel
 
 - Electron on this host crashes when launched directly from `node_modules` and when Chromium's sandbox cannot initialize. `tools/launch-electron.mjs` therefore copies the Electron runtime to `app/.electron-bin/` (gitignored) and automatically retries with `--no-sandbox --disable-gpu` when the first launch dies during startup. On a normal desktop the first attempt succeeds and the sandbox stays on.
 - Local desktop runs use `app/.electron-userdata/` (gitignored) as the user-data directory so settings survive restarts without touching a restricted `%APPDATA%` path.
+- Vite binds `::1` on this host, so the real-engine tools probe `http://localhost:5173/` rather than a bare IPv4 address.
 
 ## Known gaps and deviations
 
-- **Live-endpoint coverage**: DeepSeek has been exercised against the real API; OpenAI Responses and Anthropic Messages remain fixture-tested (same transport path).
-- **Find is page-level**: it counts pages containing a match and highlights matches on the navigated page, rather than counting every occurrence across the document.
-- **Card placement**: the anchored card always opens below the selection and is clipped to the scrolled content; it does not flip above the selection. Unpinning is always offered, even when the source selection is no longer on the current page.
-- **One translation surface at a time**: starting a new translation replaces a pinned panel instead of leaving it open alongside a new anchored card.
+- **Live-endpoint coverage:** the MVP card flow was verified against DeepSeek; OpenAI Responses and Anthropic Messages remain fixture-tested (same transport path). The floating-window revision still needs the manual real-DeepSeek check described above.
+- **Find is page-level:** it counts pages containing a match and highlights matches on the navigated page, rather than counting every occurrence across the document.
 - **Drag-and-drop is wired on Home** only; the reader accepts the open-file dialog.
-- **Accessibility**: keyboard navigation, focusable actions and Escape handling are implemented; focus is not programmatically moved into the card and completion is not announced through an `aria-live` region.
+- **Accessibility:** keyboard reachability, Escape handling, labelled controls and focus rings are implemented; focus is not programmatically moved into the translation window and completion is not announced through an `aria-live` region.
+- **Session-only persistence:** pin mode and window geometry reset on app restart by design; no translation or selected text is ever persisted.
 - No translation history, underline markers, annotations, whole-page translation, or cloud features — exactly the spec's out-of-scope list.
 - Light theme only; UI languages zh-CN and en; translation targets zh-CN and en.

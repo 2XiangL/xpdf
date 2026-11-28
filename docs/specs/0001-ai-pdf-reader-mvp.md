@@ -62,23 +62,23 @@ The MVP is delivered in two phases, described under Implementation Decisions: a 
 
 **Selecting and translating**
 
-21. As a reader, I want a mini-toolbar with a Translate action to appear when I select text, so that translation is one click away.
+21. As a reader, I want a Translate action to appear at the end of the text I select, so that translation is one click away.
 22. As a reader, I want a keyboard shortcut to translate the current selection, so that I can read and translate without the mouse.
-23. As a reader, I want no mini-toolbar for empty or non-text selections, so that the interface never nags me uselessly.
-24. As a reader, I want the translation to stream into a card anchored to my selection, so that I keep my reading position and context.
+23. As a reader, I want no Translate action for empty or non-text selections, so that the interface never nags me uselessly.
+24. As a reader, I want the translation to stream into a floating window that stays put while I scroll, so that I keep my reading position and context.
 25. As a reader, I want to stop a translation mid-stream, so that I don't spend tokens on the wrong passage.
-26. As a reader, I want the card to show which provider, model and target language produced the translation, so that I can tell where output came from.
+26. As a reader, I want the window to show which provider, model and target language produced the translation, so that I can tell where output came from.
 27. As a reader, I want to copy the translation, so that I can reuse it elsewhere.
 28. As a reader, I want a "show original" toggle, so that I can verify the translation against the exact source text.
 29. As a reader, I want to retry after an error, so that a transient failure doesn't force me to reselect the passage.
-30. As a reader, I want the card to dismiss on click-away or Escape when it is not pinned, so that it never blocks the page.
-31. As a reader, I want to pin the card into a draggable, resizable panel, so that I can keep a translation visible while scrolling, changing pages or switching tabs.
-32. As a reader, I want only one pinned panel at a time and pinning a second translation to replace the first, so that the screen does not fill with panels.
+30. As a reader, I want the window to dismiss on click-away or Escape when it is transient, so that it never blocks the page.
+31. As a reader, I want to pin the window into a persistent stage, so that I can keep a translation visible while scrolling, changing pages or switching tabs.
+32. As a reader, I want only one translation window at a time, with later translations reusing a pinned stage, so that the screen does not fill with windows.
 33. As a reader, I want selecting a new passage while a translation is open to cancel the old request and translate the new selection, so that the latest action always wins.
-34. As a reader, I want an unconfigured app to show a clear "configure an AI provider" card with a link to settings, so that I know exactly how to fix it.
-35. As a reader, I want authentication, rate-limit, model-not-found, connection and timeout errors explained in the card with the right recovery action, so that I can tell a typo from an outage.
+34. As a reader, I want an unconfigured app to show a clear "configure an AI provider" message with a link to settings, so that I know exactly how to fix it.
+35. As a reader, I want authentication, rate-limit, model-not-found, connection and timeout errors explained in the window with the right recovery action, so that I can tell a typo from an outage.
 36. As a reader, I want an over-long selection rejected with a clear limit message, so that I understand why translation didn't start.
-37. As a reader, I want a selection that spans pages to be handled predictably, so that I don't get a broken card.
+37. As a reader, I want a selection that spans pages to be handled predictably, so that I don't get a broken window.
 38. As a reader, I want a "selection only, no surrounding paragraph" context mode, so that I control what leaves my machine for confidential documents.
 39. As a reader, I want the configured target language respected and reflected, so that I can switch between Chinese and English output.
 40. As a reader, I want per-profile custom instructions honored, so that I can keep technical terms in English or set a tone.
@@ -97,7 +97,7 @@ The MVP is delivered in two phases, described under Implementation Decisions: a 
 50. As a user, I want API keys stored with OS-level protection, so that a stolen settings file doesn't expose them.
 51. As a user, I want per-profile custom instructions, so that translation style and terminology are predictable.
 52. As a user, I want to choose the active/default profile, so that Translate always knows what to use.
-53. As a user, I want to set the default target language, so that translation works without per-card configuration.
+53. As a user, I want to set the default target language, so that translation works without per-translation configuration.
 54. As a user, I want to set the translation context mode, so that I can choose quality over privacy or vice versa.
 55. As a user, I want to switch the UI language between Simplified Chinese and English, so that I can read the app in my language.
 56. As a user, I want settings to persist between launches, so that I configure once.
@@ -138,22 +138,22 @@ The MVP ships in two phases; the renderer is written once.
 
 ### Selection and translation interaction
 
-- A selection produces a mini-toolbar with one action (Translate) plus a keyboard shortcut. The mini-toolbar is suppressed for empty selections and selections without text.
+- A selection produces a selection action with one action (Translate) plus the existing keyboard shortcut. The action is suppressed for empty selections and selections without text.
 - The Translate action anchors at the selection's *end*, below the last selected line and flipped above when there is no room, clamped to the reader viewport. It stays visible while the selection exists — including during scrolling — and is dismissed only when the selection is cleared, or after Translate consumes it.
 - Triggering translate builds a translation input from: the selected text, the enclosing paragraph as context (in paragraph mode), the document title, the active profile, the target language, and the profile's custom instructions.
 - One translation request may be in flight globally. A new selection aborts the previous request and replaces the window or its content.
 - The translation opens as a floating window in viewport coordinates, near the selection's end and clamped to the app window; scrolling never moves it. The window has two persistence modes, transient and pinned (see 0002).
-- The card shows: the translation (streaming with a caret), a footer with provider/model/target-language label, and actions Copy, Show original, Retry (stopped and error states), Stop (requesting and streaming), Pin, Close.
-- "Show original" expands the exact selected source text inside the card; default is off (translation only).
+- The window shows: the translation (streaming with a caret), a footer with the content actions Copy, Show original, Retry (stopped and retryable error states) and Stop (requesting and streaming), and header controls Pin/Unpin and Close; the provider/model label and target language sit in the header.
+- "Show original" expands the exact selected source text inside the window; default is off (translation only).
 - Pinning turns the window into a persistent stage inside the app window: draggable and resizable, remembering position and size for the session, surviving scrolling, page changes, tab switches, document switches and closing the source tab. New translations stream into the same stage at the same geometry. One translation window exists at a time.
 - Unpinning returns the window to transient mode at the same position and size; it no longer depends on the source selection being visible. Closing the pinned window ends pin mode.
 - Click-away and Escape dismiss a transient window only; they never dismiss a pinned stage.
 - Cross-page selections are allowed but use selection text only: no paragraph context is sent, and the action and window position come from the selection's end.
 - No underline markers, no highlights, no annotations, and no translation history exist in the MVP. When the window closes, that translation is gone. The pinned stage is the only persistent surface, and only for the session.
 - Copy copies the translation text and shows a toast confirmation.
-- The mini-toolbar and card never appear for selections in UI chrome, sidebar, or settings.
+- The selection action and translation window never appear for selections in UI chrome, sidebar, or settings.
 
-### Translation card state machine
+### Translation window states
 
 *Superseded by 0002.* One floating translation window exists at a time in one of two persistence modes: transient (dismissible by outside click, Escape, close or replacement) and pinned (ignores outside click and Escape, survives tab/document switches, receives later translations). Per-translation states:
 
@@ -204,7 +204,7 @@ Model list fetching is an explicit action: OpenAI-compatible and Anthropic profi
 - Context paragraph: 2,000 characters (truncated at a sentence boundary).
 - Idle timeout: 30 seconds without data; overall request timeout: 120 seconds.
 - Model-list fetch: 15 seconds. Connection test: 20 seconds.
-- One in-flight translation globally; one pinned panel globally.
+- One in-flight translation globally; one translation window with at most one pinned stage.
 - No automatic retries (cost control); the user retries explicitly.
 
 ### Errors
@@ -219,7 +219,7 @@ Every failure maps to a user-facing category with a stable message and a recover
 - **Connection** — network failure or timeout: message + Retry.
 - **Payload/limit** — 413 or request too large: message, no retry.
 - **Protocol** — unparseable stream or empty response: message + Retry.
-- **Cancelled** — a superseded selection or a closed window: silent, no card error state. A user-initiated Stop is not an error: it keeps the partial text with a stopped status and Retry.
+- **Cancelled** — a superseded selection or a closed window: silent, no window error state. A user-initiated Stop is not an error: it keeps the partial text with a stopped status and Retry.
 
 Provider error text is shown in a collapsible details area (truncated), not translated.
 
@@ -238,7 +238,7 @@ The renderer talks to the host only through one platform adapter:
 - **open/pick PDF** — phase 1 uses the browser file picker and drag-and-drop; phase 2 uses the native dialog plus dropped-file paths.
 - **settings and recents storage** — phase 1 browser storage; phase 2 a JSON store in the user data directory.
 - **secrets** — phase 1 session-only mock; phase 2 OS credential protection through the main process.
-- **transport** — phase 1 fixture-driven mock transport; phase 2 an IPC-backed transport whose main-process implementation performs the HTTP request and streams decoded chunks back, with cancellation.
+- **transport** — phase 1 fixture-driven mock transport; phase 2 an IPC-backed event transport: stream start is fire-and-forget, the main process performs the HTTP request and emits chunk/done/error events keyed by request id while it reads, and cancellation is exact.
 - **window controls** — no-ops in phase 1; frameless-window controls in phase 2.
 
 Provider protocol logic (request mapping and stream parsing) lives above the transport and is environment-agnostic, so both phases share it.
@@ -248,7 +248,7 @@ Electron IPC surface is intentionally narrow: stream start (fire-and-forget, so 
 ### Persistence
 
 - Persisted in phase 2: settings (profiles without keys, active profile, target language, context mode, UI language), recents (file path, display title, last page, last-opened timestamp), window geometry.
-- Not persisted, ever: selected text, translations, pinned panels, request metadata, provider responses.
+- Not persisted, ever: selected text, translations, pinned stages, request metadata, provider responses.
 - Phase 1 mirrors settings and recents in browser storage so review survives reloads; mock API keys live in session storage only.
 - Storage schema carries a version field for future migration.
 
@@ -262,17 +262,17 @@ Electron IPC surface is intentionally narrow: stream start (fire-and-forget, so 
 
 ### Accessibility
 
-- Translate is reachable by keyboard from the selection; the card is non-modal, labelled, and closable with Escape.
-- Focus is moved into the card on open and returned to the document on dismiss.
-- Streaming text is not announced token-by-token; state changes (start, complete, error) are announced politely.
+- Translate is reachable by keyboard from the selection; the translation window is non-modal, labelled, and dismissible with Escape when transient.
+- Focus is not programmatically moved into the translation window; keyboard users reach its controls with Tab, and Escape or Close dismisses a transient window.
+- Streaming text is not announced token-by-token, and status changes are not announced through an `aria-live` region in this iteration.
 - All actions are keyboard-reachable with visible focus. Contrast meets AA against the light theme.
 
 ### Module map (responsibilities, not paths)
 
 - **shell** — routes (Home, Reader, Settings), tab strip, window chrome, global toasts.
 - **reader** — PDF document loading, page rendering, text layer, thumbnails, outline, find, zoom/scroll state.
-- **selection** — extracts text, page, rects and the enclosing paragraph from PDF.js text items; positions the mini-toolbar; decides cross-page behavior.
-- **translation** — builds translation input, runs the request through the active provider and transport, aggregates streamed deltas, maps errors, exposes the card state machine as a pure reducer.
+- **selection** — extracts text, page, rects and the enclosing paragraph from PDF.js text items; places the Translate action at the selection's end; decides cross-page behavior.
+- **translation** — builds translation input, runs the request through the active provider and transport, aggregates streamed deltas, maps errors, and owns the session (status, text, mode, geometry and lifecycle) behind the floating window.
 - **providers** — presets, protocol request mapping, stream parsing, model-list capability, error classification.
 - **settings** — profile CRUD and validation, defaults (active profile, target language, context mode), persistence through the platform.
 - **platform** — the single host boundary described above, with a browser implementation (phase 1) and an Electron implementation (phase 2).
@@ -289,7 +289,7 @@ Electron IPC surface is intentionally narrow: stream start (fire-and-forget, so 
 
 ### Review artifact and acceptance
 
-- Phase 1 review inventory: Home (populated and empty), Reader (single and multiple tabs, sidebar tabs, find), selection + mini-toolbar, card (requesting, streaming, complete, error, pinned floating), Settings (AI profile list, add/edit with presets, model picker, test connection; General: language, target language, context mode; About), plus edge states (no provider configured, over-long selection, cross-page selection, no outline).
+- Review inventory: Home (populated and empty), Reader (single and multiple tabs, sidebar tabs, find, long document), the selection action at the selection's end and after scrolling, the floating window in requesting, streaming, stopped, complete, error, transient, pinned, pinned-reused-by-a-second-translation, unpinned and closed states, hidden on Settings and restored on returning to the reader, Settings (AI profile list, add/edit with presets, model picker, test connection; General: language, target language, context mode; About), plus edge states (no provider configured, over-long selection, cross-page selection, no outline).
 - Delivery for review: a running dev server URL plus screenshots of each inventory item and state.
 - Phase 2 acceptance: with a real DeepSeek key entered in Settings, selecting text in a real PDF and pressing Translate streams an accurate Chinese or English translation token by token into the floating window, with cancellation, partial-stop retention, error recovery and pinning across a second translation, and the selection action surviving scrolling (see 0002).
 
@@ -303,13 +303,13 @@ Three seams, proposed and agreed before implementation; 0002 extends the transla
 
 2. **Platform contract seam.** A behavioral contract suite runs against any platform implementation: settings and recents round-trip and version, open-document returns bytes and a display title, secrets are write-only (never readable back), transport starts/streams/cancels. Phase 1's browser implementation must pass it; phase 2's Electron implementation must pass the same suite unchanged. This is what makes the phase-1 review build a genuine rehearsal rather than a throwaway.
 
-3. **Text-layer selection sentinel seam.** `src/pdf/textLayerSelection.ts` installs the `endOfContent` sentinel that stops a drag selection from resolving to the text layer's block end (the defect where sliding past the end of a line selected the rest of the page). Its unit tests cover the DOM contract only: one sentinel per layer, the layer marked while a drag runs inside it, the sentinel reset when the drag ends — including a release outside the window — isolation between layers, and the legacy Chromium (< 148) caret-parking branch. Engine behaviour is explicitly out of scope there; the gestures themselves are checked in a real browser by `tools/selection-check.mjs` (drag past a line end and back, drag into a lower line's margin, empty-page click clears the selection, cross-page drag), which is a review tool and not part of `pnpm test`.
+3. **Text-layer selection sentinel seam.** `src/pdf/textLayerSelection.ts` installs the `endOfContent` sentinel that stops a drag selection from resolving to the text layer's block end (the defect where sliding past the end of a line selected the rest of the page). Its unit tests cover the DOM contract only: one sentinel per layer, the layer marked while a drag runs inside it, the sentinel reset when the drag ends — including a release outside the window — isolation between layers, and the legacy Chromium (< 148) caret-parking branch. Engine behaviour is explicitly out of scope there; the gestures themselves are checked in a real browser by `tools/selection-check.mjs` (14 scenarios per sample document: drag past a line end and back, drag into a lower line's margin, empty-page click clears the selection, cross-page drag, plus ten selection-action scenarios covering placement, scroll persistence, Escape, zoom rebuild, double-click, keyboard selection and translate consumption), which is a review tool and not part of `pnpm test`.
 
-Modules tested: translation service and protocol adapters (seam 1); platform implementations (seam 2); the text-layer selection sentinel's DOM contract (seam 3). Not automatically tested: React components, layout, page rendering, real drag gestures in the browser, visual states — these are covered by the phase-1 review inventory, and selection gestures additionally by `tools/selection-check.mjs`.
+Modules tested: translation service, prompt and protocol adapters (seam 1); platform implementations, including the renderer stream adapter and the main-process stream loop with a fake fetch (seam 2); the text-layer selection sentinel's DOM contract (seam 3); plus the DOM-free translation session and the selection-action placement resolver as 0002's session and selection seams. Not automatically tested: React components, layout, page rendering, real drag gestures in the browser, visual states — these are covered by the review inventory and the real-engine harnesses (`tools/selection-check.mjs`, `tools/translation-window-check.mjs`, `tools/streaming-check.mjs`).
 
 Prior art: none — this is a greenfield codebase with no test conventions yet. Vitest is the runner; fixtures are sanitized, hand-authored SSE transcripts per protocol. The contract-suite pattern for the platform seam is the only structural convention worth establishing now.
 
-Manual verification for phase 2: a smoke script against a real DeepSeek profile (user-supplied key entered in the UI, never committed), verifying streaming, cancel and partial retention, error recovery and pinned-stage persistence — including pin surviving a second translation — within the session (see 0002).
+Manual verification for phase 2: a smoke test against a real DeepSeek profile (user-supplied key entered in the UI, never committed), verifying the selection action while scrolling, token-by-token streaming, cancel and partial retention, error recovery, close/unpin, and pin surviving a second translation within the session (see 0002). The floating-window iteration's manual real-DeepSeek check remains the user's post-integration merge gate.
 
 ## Out of Scope
 
@@ -318,7 +318,7 @@ Manual verification for phase 2: a smoke script against a real DeepSeek profile 
 - Annotations, highlights, underline markers, comments, text/image editing, forms, signatures, redaction, printing, OCR, conversion, page organization, compare, scanning, portfolios, fapiao.
 - Translation history, markers, persistence of any translation or selected text; search/export of translations.
 - Cloud storage, accounts, sync, sharing, subscriptions, licensing, payments.
-- A separate always-on-top OS window for translations (post-MVP; the pinned in-app panel is the MVP surface).
+- A separate always-on-top OS window for translations (post-MVP; the in-app floating window with a pinned stage is the MVP surface).
 - Multi-window support, session restore of documents beyond recents, auto-update.
 - Dark theme, UI languages beyond Simplified Chinese and English, translation targets beyond Chinese and English.
 - Mobile/narrow-window layouts, touch interaction.
@@ -332,7 +332,7 @@ Manual verification for phase 2: a smoke script against a real DeepSeek profile 
 
 **Why two phases.** The design is the risky part; the network is comparatively mechanical. Phase 1 makes every UI decision reviewable with zero keys and zero network, and forces the platform seam to exist before Electron can hide it. Phase 2 then swaps implementations rather than inventing architecture.
 
-**Why the pinned panel is not an OS window.** An in-app panel covers the actual need (keep a translation visible next to the text) with a fraction of the complexity (no cross-window state, focus, or positioning rules). The card content is a self-contained component, so promoting a pinned panel to a real always-on-top window later is additive.
+**Why the translation window is not an OS window.** An in-app floating window covers the actual need (keep a translation visible next to the text) with a fraction of the complexity (no cross-window state, focus, or positioning rules). The window is a self-contained component, so promoting the pinned stage to a real always-on-top window later is additive.
 
 **Known risks.**
 - PDF.js selection geometry under zoom/rotation and cross-page selections; anchor placement must be tested with real documents.
@@ -344,4 +344,4 @@ Manual verification for phase 2: a smoke script against a real DeepSeek profile 
 
 **Process note.** The project has no external issue tracker, remote, triage labels or tracker configuration. Specs in `docs/specs/` plus the local ticket area are the working source of truth; this document remains the MVP record and its successor 0002 is the current contract for the selection action, translation surface and streaming transport.
 
-**Reference.** The reverse-engineered UPDF specification informs the reader shell's information architecture (Home, tabs, sidebar tools, settings categories) and the shape of the AI surfaces. It is not a compatibility target; we deliberately diverge on persistence (no history), annotations (none), and translation surface (in-app pinned panel).
+**Reference.** The reverse-engineered UPDF specification informs the reader shell's information architecture (Home, tabs, sidebar tools, settings categories) and the shape of the AI surfaces. It is not a compatibility target; we deliberately diverge on persistence (no history), annotations (none), and translation surface (in-app floating window with a pinned stage).
