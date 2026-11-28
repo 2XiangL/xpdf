@@ -14,6 +14,7 @@
     "samples": "node tools/make-samples.mjs",
     "verify:samples": "node tools/verify-samples.mjs",
     "check:selection": "node tools/selection-check.mjs",
+    "check:window": "node tools/translation-window-check.mjs",
     "package:win": "node tools/package-portable.mjs",
     "mock:provider": "node tools/mock-provider.mjs",
     "capture:ui": "node tools/ui-capture.mjs",

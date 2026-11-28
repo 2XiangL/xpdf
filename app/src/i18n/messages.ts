@@ -80,6 +80,11 @@ export const zhCN: Messages = {
   'card.error.openSettings': '打开设置',
   'card.error.details': '详细信息',
   'card.overLimit': '选区包含 {count} 个字符，超过 {limit} 字符上限。',
+  'card.stopped': '已停止',
+  'card.stoppedNotice': '已停止生成，保留已收到的译文。',
+  'card.pinHint': '固定翻译窗口，之后的翻译会继续显示在这里',
+  'card.unpinHint': '取消固定，恢复为浮动窗口',
+  'card.closeHint': '关闭翻译窗口',
 
   'error.not-configured': '尚未配置 AI 服务，请先在设置中添加一个 AI 配置。',
   'error.auth': 'API Key 无效或没有访问该模型的权限。',
@@ -269,6 +274,11 @@ export const en: Messages = {
   'card.error.openSettings': 'Open settings',
   'card.error.details': 'Details',
   'card.overLimit': 'The selection has {count} characters, over the {limit}-character limit.',
+  'card.stopped': 'Stopped',
+  'card.stoppedNotice': 'Generation stopped. The text received so far is kept.',
+  'card.pinHint': 'Pin the translation window; later translations keep using it',
+  'card.unpinHint': 'Unpin: back to a floating window',
+  'card.closeHint': 'Close the translation window',
 
   'error.not-configured': 'No AI provider configured. Add one in Settings to start translating.',
   'error.auth': 'The API key is invalid or lacks access to this model.',

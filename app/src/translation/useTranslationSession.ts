@@ -20,6 +20,10 @@ export const translationSession = createTranslationSession({
       contextMode: settings.contextMode,
     };
   },
+  getViewport: () => ({
+    width: window.innerWidth,
+    height: window.innerHeight,
+  }),
 });
 
 export function useTranslationSession(): TranslationSessionSnapshot {

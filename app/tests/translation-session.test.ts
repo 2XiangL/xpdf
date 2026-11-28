@@ -21,6 +21,23 @@ const profile: AiProfile = {
   updatedAt: 0,
 };
 
+const VIEWPORT = { width: 900, height: 700 };
+
+/** A session whose window geometry is resolved against a fixed app window. */
+function openSession(
+  ai: AiClient,
+  options: {
+    context?: Partial<TranslationSessionContext>;
+    viewport?: { width: number; height: number };
+  } = {},
+) {
+  return createTranslationSession({
+    ai,
+    getContext: () => context(options.context),
+    getViewport: () => options.viewport ?? VIEWPORT,
+  });
+}
+
 const INPUT: TranslationInput = {
   text: 'The quick brown fox',
   paragraph: 'A paragraph about a quick brown fox and other animals.',
@@ -349,7 +366,7 @@ describe('translation session', () => {
   });
 
 
-  it('stop aborts the request and closes the surface', async () => {
+  it('stop aborts the request and keeps the partial translation with a stopped status', async () => {
     const { ai, streams } = scriptedAiClient();
     const session = createTranslationSession({ ai, getContext: () => context() });
 
@@ -363,10 +380,110 @@ describe('translation session', () => {
 
     session.stop();
     expect(streamAt(streams, 0).signal.aborted).toBe(true);
-    expect(session.getSnapshot().translation).toBeNull();
+    const stopped = session.getSnapshot();
+    expect(stopped.translation).toMatchObject({
+      status: 'stopped',
+      text: '部分',
+      error: null,
+      input: INPUT,
+    });
+    expect(stopped.rect).not.toBeNull();
 
     await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(session.getSnapshot().translation).toBeNull();
+    expect(session.getSnapshot().translation).toMatchObject({
+      status: 'stopped',
+      text: '部分',
+    });
+  });
+
+  it('retries from stopped in the same window, replacing the partial text', async () => {
+    const { ai, streams } = scriptedAiClient();
+    const session = createTranslationSession({ ai, getContext: () => context() });
+
+    session.start(INPUT);
+    streamAt(streams, 0).send('部分');
+    await waitFor(
+      session,
+      (snapshot) => snapshot.translation?.text === '部分',
+      'the first delta',
+    );
+    const rect = session.getSnapshot().rect;
+    session.stop();
+
+    session.retry();
+    expect(streams).toHaveLength(2);
+    expect(streamAt(streams, 1).signal.aborted).toBe(false);
+    expect(session.getSnapshot()).toMatchObject({
+      mode: 'transient',
+      rect,
+      translation: { status: 'requesting', text: '', error: null, input: INPUT },
+    });
+
+    streamAt(streams, 1).send('完整');
+    streamAt(streams, 1).finish();
+    const complete = await waitFor(
+      session,
+      (snapshot) => snapshot.translation?.status === 'complete',
+      'the retried translation to complete',
+    );
+    expect(complete.translation?.text).toBe('完整');
+  });
+
+  it('ignores Stop once a translation has completed', async () => {
+    const { ai, streams } = scriptedAiClient();
+    const session = openSession(ai);
+
+    session.start(INPUT);
+    streamAt(streams, 0).send('完整');
+    streamAt(streams, 0).finish();
+    await waitFor(
+      session,
+      (snapshot) => snapshot.translation?.status === 'complete',
+      'complete',
+    );
+
+    session.stop();
+    expect(session.getSnapshot().translation).toMatchObject({
+      status: 'complete',
+      text: '完整',
+    });
+    expect(streamAt(streams, 0).signal.aborted).toBe(false);
+  });
+
+  it('pins while the translation is still streaming and keeps streaming into it', async () => {
+    const { ai, streams } = scriptedAiClient();
+    const session = openSession(ai);
+    const RECT = { x: 460, y: 120, width: 380, height: 320 };
+
+    session.start(INPUT);
+    streamAt(streams, 0).send('流');
+    await waitFor(
+      session,
+      (snapshot) => snapshot.translation?.status === 'streaming',
+      'streaming',
+    );
+
+    session.pin();
+    session.setRect(RECT);
+    expect(session.getSnapshot()).toMatchObject({
+      mode: 'pinned',
+      rect: RECT,
+      pinnedRect: RECT,
+      translation: { status: 'streaming', text: '流' },
+    });
+
+    streamAt(streams, 0).send('式');
+    streamAt(streams, 0).finish();
+    await waitFor(
+      session,
+      (snapshot) => snapshot.translation?.status === 'complete',
+      'complete',
+    );
+    expect(session.getSnapshot()).toMatchObject({
+      mode: 'pinned',
+      rect: RECT,
+      translation: { status: 'complete', text: '流式' },
+    });
   });
 
   it('dismiss closes the surface and aborts the request', () => {
@@ -388,10 +505,12 @@ describe('translation session', () => {
 
     session.start(INPUT);
     expect(session.getSnapshot().mode).toBe('transient');
-    expect(session.getSnapshot().rect).toBeNull();
+    const transientRect = session.getSnapshot().rect;
+    expect(transientRect).not.toBeNull();
 
     session.pin();
     expect(session.getSnapshot().mode).toBe('pinned');
+    expect(session.getSnapshot().rect).toEqual(transientRect);
     session.setRect(RECT);
     expect(session.getSnapshot().rect).toEqual(RECT);
     expect(session.getSnapshot().pinnedRect).toEqual(RECT);
@@ -427,17 +546,272 @@ describe('translation session', () => {
     expect(session.getSnapshot().pinnedRect).toEqual(RECT);
   });
 
-  it('starts each translation transient with no window rect', () => {
+  it('opens each new transient translation near the action that started it', () => {
     const { ai } = scriptedAiClient();
-    const session = createTranslationSession({ ai, getContext: () => context() });
+    const session = openSession(ai);
+
+    session.start(INPUT);
+    expect(session.getSnapshot().mode).toBe('transient');
+    expect(session.getSnapshot().rect).toEqual({
+      x: 8,
+      y: 146,
+      width: 360,
+      height: 220,
+    });
+
+    session.pin();
+    session.setRect({ x: 10, y: 10, width: 300, height: 200 });
+    session.dismiss();
+
+    session.start({
+      ...INPUT,
+      text: 'Another selection',
+      anchor: { left: 600, top: 500, width: 100, height: 16 },
+    });
+    expect(session.getSnapshot().mode).toBe('transient');
+    // No room below the action, so the window opens above it.
+    expect(session.getSnapshot().rect).toEqual({
+      x: 340,
+      y: 272,
+      width: 360,
+      height: 220,
+    });
+  });
+
+  it('flips a new window above the action and clamps it inside a small viewport', () => {
+    const { ai } = scriptedAiClient();
+    const session = openSession(ai, { viewport: { width: 640, height: 480 } });
+
+    session.start({
+      ...INPUT,
+      anchor: { left: 560, top: 440, width: 60, height: 16 },
+    });
+    expect(session.getSnapshot().rect).toEqual({
+      x: 260,
+      y: 440 - 8 - 220,
+      width: 360,
+      height: 220,
+    });
+
+    session.start({
+      ...INPUT,
+      text: 'Another',
+      anchor: { left: -40, top: -80, width: 30, height: 10 },
+    });
+    const rect = session.getSnapshot().rect;
+    expect(rect?.x).toBe(8);
+    expect(rect?.y).toBe(8);
+  });
+
+  it('streams a later translation into the pinned stage at the same geometry', async () => {
+    const { ai, streams } = scriptedAiClient();
+    const session = openSession(ai);
+    const PINNED_RECT = { x: 480, y: 120, width: 380, height: 320 };
 
     session.start(INPUT);
     session.pin();
-    session.setRect({ x: 10, y: 10, width: 300, height: 200 });
-    session.start({ ...INPUT, text: 'Another selection' });
+    session.setRect(PINNED_RECT);
 
+    session.start({
+      ...INPUT,
+      text: 'A later selection',
+      anchor: { left: 620, top: 300, width: 90, height: 16 },
+    });
+
+    expect(streamAt(streams, 0).signal.aborted).toBe(true);
+    expect(streamAt(streams, 1).signal.aborted).toBe(false);
+    const snapshot = session.getSnapshot();
+    expect(snapshot.mode).toBe('pinned');
+    expect(snapshot.rect).toEqual(PINNED_RECT);
+    expect(snapshot.pinnedRect).toEqual(PINNED_RECT);
+    expect(snapshot.translation).toMatchObject({
+      status: 'requesting',
+      text: '',
+      input: { text: 'A later selection' },
+    });
+
+    streamAt(streams, 1).send('后续');
+    streamAt(streams, 1).finish();
+    await waitFor(
+      session,
+      (state) => state.translation?.status === 'complete',
+      'the inherited translation to complete',
+    );
+    expect(session.getSnapshot().rect).toEqual(PINNED_RECT);
+  });
+
+  it('retries a failed pinned translation at the pinned geometry and mode', async () => {
+    const { ai, streams } = scriptedAiClient();
+    const session = openSession(ai);
+    const PINNED_RECT = { x: 420, y: 100, width: 400, height: 300 };
+
+    session.start(INPUT);
+    session.pin();
+    session.setRect(PINNED_RECT);
+    streamAt(streams, 0).send('部分');
+    await waitFor(
+      session,
+      (snapshot) => snapshot.translation?.text === '部分',
+      'the first delta',
+    );
+    streamAt(streams, 0).fail(new ProviderHttpError(500, '{}'));
+    await waitFor(
+      session,
+      (snapshot) => snapshot.translation?.status === 'error',
+      'the error status',
+    );
+
+    session.retry();
+    expect(streams).toHaveLength(2);
+    expect(session.getSnapshot()).toMatchObject({
+      mode: 'pinned',
+      rect: PINNED_RECT,
+      pinnedRect: PINNED_RECT,
+      translation: { status: 'requesting', text: '', input: INPUT },
+    });
+  });
+
+  it('pins and unpins without moving the window and remembers the pinned geometry', () => {
+    const { ai } = scriptedAiClient();
+    const session = openSession(ai);
+    const RECT = { x: 120, y: 90, width: 420, height: 280 };
+    const transientRect = { x: 8, y: 146, width: 360, height: 220 };
+
+    session.start(INPUT);
+    expect(session.getSnapshot().rect).toEqual(transientRect);
+    expect(session.getSnapshot().pinnedRect).toBeNull();
+
+    session.pin();
+    expect(session.getSnapshot().mode).toBe('pinned');
+    expect(session.getSnapshot().rect).toEqual(transientRect);
+    expect(session.getSnapshot().pinnedRect).toEqual(transientRect);
+
+    session.setRect(RECT);
+    expect(session.getSnapshot().rect).toEqual(RECT);
+    expect(session.getSnapshot().pinnedRect).toEqual(RECT);
+
+    session.unpin();
     expect(session.getSnapshot().mode).toBe('transient');
-    expect(session.getSnapshot().rect).toBeNull();
+    expect(session.getSnapshot().rect).toEqual(RECT);
+    expect(session.getSnapshot().pinnedRect).toEqual(RECT);
+
+    session.start({ ...INPUT, text: 'Another selection' });
+    expect(session.getSnapshot().rect).toEqual(transientRect);
+    expect(session.getSnapshot().pinnedRect).toEqual(RECT);
+  });
+
+  describe('window lifecycle', () => {
+    it('dismisses a transient window on a document switch but keeps a pinned stage', () => {
+      const transient = scriptedAiClient();
+      const transientSession = openSession(transient.ai);
+      transientSession.start(INPUT);
+      transientSession.documentChanged();
+      expect(transientSession.getSnapshot()).toMatchObject({
+        translation: null,
+        mode: 'transient',
+        rect: null,
+      });
+      expect(streamAt(transient.streams, 0).signal.aborted).toBe(true);
+
+      const pinned = scriptedAiClient();
+      const pinnedSession = openSession(pinned.ai);
+      const RECT = { x: 480, y: 120, width: 380, height: 320 };
+      pinnedSession.start(INPUT);
+      pinnedSession.pin();
+      pinnedSession.setRect(RECT);
+      pinnedSession.documentChanged();
+      expect(pinnedSession.getSnapshot()).toMatchObject({
+        mode: 'pinned',
+        rect: RECT,
+        hidden: false,
+        translation: { status: 'requesting', text: '' },
+      });
+      expect(streamAt(pinned.streams, 0).signal.aborted).toBe(false);
+    });
+
+    it('hides a pinned stage when leaving the reader and restores it on return', () => {
+      const { ai } = scriptedAiClient();
+      const session = openSession(ai);
+      const RECT = { x: 480, y: 120, width: 380, height: 320 };
+      session.start(INPUT);
+      session.pin();
+      session.setRect(RECT);
+
+      session.routeChanged('settings');
+      expect(session.getSnapshot()).toMatchObject({
+        hidden: true,
+        mode: 'pinned',
+        rect: RECT,
+        translation: { input: INPUT },
+      });
+
+      session.routeChanged('home');
+      expect(session.getSnapshot().hidden).toBe(true);
+
+      session.routeChanged('reader');
+      expect(session.getSnapshot()).toMatchObject({
+        hidden: false,
+        mode: 'pinned',
+        rect: RECT,
+        translation: { input: INPUT },
+      });
+    });
+
+    it('dismisses a transient window when leaving the reader', () => {
+      const { ai, streams } = scriptedAiClient();
+      const session = openSession(ai);
+      session.start(INPUT);
+
+      session.routeChanged('home');
+      expect(session.getSnapshot()).toMatchObject({
+        translation: null,
+        mode: 'transient',
+        rect: null,
+        hidden: false,
+      });
+      expect(streamAt(streams, 0).signal.aborted).toBe(true);
+    });
+
+    it('discards the translation and ends pin mode when the last document closes', () => {
+      const { ai } = scriptedAiClient();
+      const session = openSession(ai);
+      const RECT = { x: 480, y: 120, width: 380, height: 320 };
+      session.start(INPUT);
+      session.pin();
+      session.setRect(RECT);
+
+      session.lastDocumentClosed();
+      expect(session.getSnapshot()).toMatchObject({
+        translation: null,
+        mode: 'transient',
+        rect: null,
+        pinnedRect: null,
+        hidden: false,
+      });
+    });
+
+    it('ends pin mode when a pinned window is dismissed', () => {
+      const { ai } = scriptedAiClient();
+      const session = openSession(ai);
+      const RECT = { x: 480, y: 120, width: 380, height: 320 };
+      session.start(INPUT);
+      session.pin();
+      session.setRect(RECT);
+
+      session.dismiss();
+      expect(session.getSnapshot()).toMatchObject({
+        translation: null,
+        mode: 'transient',
+        rect: null,
+        pinnedRect: RECT,
+      });
+
+      session.start(INPUT);
+      expect(session.getSnapshot()).toMatchObject({
+        mode: 'transient',
+        rect: { x: 8, y: 146, width: 360, height: 220 },
+      });
+    });
   });
 
   it('accepts every intent safely while no translation exists', () => {
@@ -451,12 +825,18 @@ describe('translation session', () => {
       session.pin();
       session.unpin();
       session.setRect({ x: 0, y: 0, width: 320, height: 240 });
+      session.documentChanged();
+      session.routeChanged('settings');
+      session.routeChanged('reader');
+      session.lastDocumentClosed();
     }).not.toThrow();
 
     expect(session.getSnapshot()).toMatchObject({
       translation: null,
       mode: 'transient',
       rect: null,
+      pinnedRect: null,
+      hidden: false,
     });
   });
 

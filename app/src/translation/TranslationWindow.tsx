@@ -1,0 +1,534 @@
+import { useEffect, useRef, useState } from 'react';
+import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react';
+import {
+  Check,
+  Copy,
+  Languages,
+  Loader2,
+  Pin,
+  PinOff,
+  RefreshCw,
+  Square,
+  X,
+} from 'lucide-react';
+import type { TargetLanguage } from '@/platform/types';
+import { useAppStore } from '@/app/store';
+import { notify } from '@/app/notify';
+import { useT, type TFunction } from '@/i18n';
+import type { TranslationContent, TranslationError } from './session';
+import { translationSession, useTranslationSession } from './useTranslationSession';
+import {
+  clampWindowRect,
+  MIN_WINDOW_HEIGHT,
+  MIN_WINDOW_WIDTH,
+  TRANSIENT_WINDOW_MAX_HEIGHT_RATIO,
+  type WindowSize,
+} from './windowGeometry';
+
+function windowViewport(): WindowSize {
+  return { width: window.innerWidth, height: window.innerHeight };
+}
+
+function languageLabel(t: TFunction, language: TargetLanguage): string {
+  return t(`settings.general.target.${language}`);
+}
+
+function OriginalText({
+  content,
+  t,
+}: {
+  content: TranslationContent;
+  t: TFunction;
+}) {
+  return (
+    <div className="rounded-sm bg-surface-2 p-2">
+      <div className="mb-1 text-[10.5px] font-medium tracking-wide text-ink-3">
+        {t('card.original')}
+      </div>
+      <div className="max-h-28 overflow-auto whitespace-pre-wrap break-words text-[12px] leading-relaxed text-ink-2">
+        {content.input.text}
+      </div>
+    </div>
+  );
+}
+
+function TranslationText({
+  content,
+  t,
+}: {
+  content: TranslationContent;
+  t: TFunction;
+}) {
+  return (
+    <div className="whitespace-pre-wrap break-words text-[13px] leading-relaxed text-ink">
+      {content.text}
+      {content.status === 'streaming' ? (
+        <span className="ml-0.5 inline-block h-3.5 w-[2px] translate-y-0.5 animate-pulse bg-accent align-baseline" />
+      ) : null}
+      {content.status === 'stopped' ? (
+        <div
+          data-testid="translation-stopped"
+          className="mt-2 rounded-sm bg-surface-2 px-2 py-1 text-[11.5px] text-ink-2"
+        >
+          {t('card.stoppedNotice')}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function ErrorNotice({
+  error,
+  t,
+}: {
+  error: TranslationError;
+  t: TFunction;
+}) {
+  const openSettings = useAppStore((state) => state.openSettings);
+  return (
+    <div className="flex flex-col gap-2 text-[12.5px] leading-relaxed">
+      <div className="font-medium text-danger">{t('card.errorTitle')}</div>
+      <div className="text-ink-2">{t(`error.${error.kind}`)}</div>
+      {error.detail ? (
+        <details className="text-[11.5px] text-ink-3">
+          <summary className="cursor-pointer select-none">
+            {t('card.error.details')}
+          </summary>
+          <p className="mt-1 max-h-24 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-surface-2 p-1.5 font-mono text-[11px]">
+            {error.detail}
+          </p>
+        </details>
+      ) : null}
+      {error.canOpenSettings ? (
+        <button
+          type="button"
+          className="self-start rounded-sm px-1.5 py-1 text-[11.5px] text-accent hover:bg-accent-soft"
+          onClick={() => openSettings('ai')}
+        >
+          {t('card.error.openSettings')}
+        </button>
+      ) : null}
+    </div>
+  );
+}
+
+function CardBody({
+  content,
+  t,
+  showOriginal,
+}: {
+  content: TranslationContent;
+  t: TFunction;
+  showOriginal: boolean;
+}) {
+  if (content.status === 'error' && content.error) {
+    return (
+      <div className="flex flex-col gap-2">
+        {content.text ? <TranslationText content={content} t={t} /> : null}
+        <ErrorNotice error={content.error} t={t} />
+        {showOriginal ? <OriginalText content={content} t={t} /> : null}
+      </div>
+    );
+  }
+
+  if (!content.text) {
+    return (
+      <div className="flex items-center gap-2 text-[12.5px] text-ink-3">
+        {content.status === 'stopped' ? (
+          <span data-testid="translation-stopped">{t('card.stoppedNotice')}</span>
+        ) : (
+          <>
+            <Loader2 size={14} className="animate-spin" />
+            {content.status === 'requesting'
+              ? t('card.requesting')
+              : t('card.streaming')}
+          </>
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-2">
+      <TranslationText content={content} t={t} />
+      {showOriginal ? <OriginalText content={content} t={t} /> : null}
+    </div>
+  );
+}
+
+function CardActions({
+  content,
+  t,
+  showOriginal,
+  onToggleOriginal,
+}: {
+  content: TranslationContent;
+  t: TFunction;
+  showOriginal: boolean;
+  onToggleOriginal: () => void;
+}) {
+  const [copied, setCopied] = useState(false);
+
+  const onCopy = () => {
+    if (!content.text) return;
+    void navigator.clipboard
+      .writeText(content.text)
+      .then(() => {
+        setCopied(true);
+        notify('toast.copied');
+        setTimeout(() => setCopied(false), 1500);
+      })
+      .catch(() => notify('toast.copyFailed', undefined, 'error'));
+  };
+
+  const actionClass =
+    'inline-flex items-center gap-1 rounded-sm px-1.5 py-1 text-[11.5px] text-ink-2 hover:bg-surface-3 hover:text-ink disabled:cursor-not-allowed disabled:text-ink-3';
+
+  const canRetry =
+    content.status === 'stopped' ||
+    (content.status === 'error' && content.error?.kind !== 'too-long');
+
+  return (
+    <div className="flex items-center gap-0.5 border-t border-line px-1.5 py-1">
+      <button
+        type="button"
+        className={actionClass}
+        data-testid="translation-copy"
+        onClick={onCopy}
+        disabled={!content.text}
+      >
+        {copied ? <Check size={12} /> : <Copy size={12} />}
+        {t('card.copy')}
+      </button>
+      <button
+        type="button"
+        className={actionClass}
+        data-testid="translation-original"
+        onClick={onToggleOriginal}
+      >
+        {showOriginal ? t('card.hideOriginal') : t('card.showOriginal')}
+      </button>
+      {content.status === 'requesting' || content.status === 'streaming' ? (
+        <button
+          type="button"
+          className={actionClass}
+          data-testid="translation-stop"
+          onClick={() => translationSession.stop()}
+        >
+          <Square size={11} />
+          {t('card.stop')}
+        </button>
+      ) : null}
+      {canRetry ? (
+        <button
+          type="button"
+          className={actionClass}
+          data-testid="translation-retry"
+          onClick={() => translationSession.retry()}
+        >
+          <RefreshCw size={11} />
+          {t('card.retry')}
+        </button>
+      ) : null}
+      <div className="flex-1" />
+    </div>
+  );
+}
+
+const headerButtonClass =
+  'rounded-sm p-1 text-ink-3 hover:bg-surface-3 hover:text-ink';
+
+/**
+ * The one floating translation window. It lives in viewport coordinates, is
+ * dragged by its header and resized from its bottom-right corner, and clamps
+ * itself inside the app window. Window controls (pin, close) sit in the header;
+ * content actions sit in the footer. Document scroll and zoom never touch it.
+ */
+export function TranslationWindow() {
+  const t = useT();
+  const snapshot = useTranslationSession();
+  const content = snapshot.translation;
+  const isPinned = snapshot.mode === 'pinned';
+  const [showOriginal, setShowOriginal] = useState(false);
+  const [manuallySized, setManuallySized] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    setShowOriginal(false);
+    // A new translation replaces a transient window with a fresh auto-sized
+    // one; a pinned stage keeps the size the reader gave it.
+    if (snapshot.mode === 'transient') setManuallySized(false);
+  }, [content?.id]);
+
+  // Transient windows dismiss on an outside pointer-down; pinned stages do not.
+  useEffect(() => {
+    if (!content || isPinned || snapshot.hidden) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const root = rootRef.current;
+      if (root && !root.contains(event.target as Node)) {
+        translationSession.dismiss();
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown, true);
+    return () => document.removeEventListener('pointerdown', onPointerDown, true);
+  }, [content, isPinned, snapshot.hidden]);
+
+  // Escape closes a transient window only.
+  useEffect(() => {
+    if (!content || isPinned || snapshot.hidden) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') translationSession.dismiss();
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [content, isPinned, snapshot.hidden]);
+
+  // Resizing the app window re-clamps an open window rather than losing it.
+  useEffect(() => {
+    const onResize = () => {
+      const current = translationSession.getSnapshot();
+      if (!current.translation || !current.rect) return;
+      const root = rootRef.current;
+      const measured = root?.getBoundingClientRect();
+      const next = clampWindowRect(
+        {
+          ...current.rect,
+          width: measured?.width ?? current.rect.width,
+          height: measured?.height ?? current.rect.height,
+        },
+        windowViewport(),
+      );
+      if (
+        next.x !== current.rect.x ||
+        next.y !== current.rect.y ||
+        next.width !== current.rect.width ||
+        next.height !== current.rect.height
+      ) {
+        translationSession.setRect(next);
+      }
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  const pinWindow = () => {
+    const rect = translationSession.getSnapshot().rect;
+    const root = rootRef.current;
+    if (rect && root) {
+      // The transient window may be auto-sized to its content; pin it at the
+      // size it is actually rendered so pinning never resizes it.
+      const measured = root.getBoundingClientRect();
+      translationSession.setRect({
+        x: rect.x,
+        y: rect.y,
+        width: measured.width,
+        height: measured.height,
+      });
+    }
+    translationSession.pin();
+  };
+
+  const startDrag = (event: ReactPointerEvent<HTMLElement>) => {
+    if (event.button !== 0) return;
+    if ((event.target as HTMLElement).closest('button')) return;
+    const rect = translationSession.getSnapshot().rect;
+    const root = rootRef.current;
+    if (!rect || !root) return;
+    event.preventDefault();
+    const measured = root.getBoundingClientRect();
+    const startX = event.clientX;
+    const startY = event.clientY;
+
+    const onMove = (moveEvent: PointerEvent) => {
+      translationSession.setRect(
+        clampWindowRect(
+          {
+            x: rect.x + moveEvent.clientX - startX,
+            y: rect.y + moveEvent.clientY - startY,
+            width: measured.width,
+            height: measured.height,
+          },
+          windowViewport(),
+        ),
+      );
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
+  const startResize = (event: ReactPointerEvent<HTMLElement>) => {
+    if (event.button !== 0) return;
+    const rect = translationSession.getSnapshot().rect;
+    const root = rootRef.current;
+    if (!rect || !root) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const measured = root.getBoundingClientRect();
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const startWidth = measured.width;
+    const startHeight = measured.height;
+    setManuallySized(true);
+
+    const onMove = (moveEvent: PointerEvent) => {
+      const viewport = windowViewport();
+      const maxWidth = Math.max(
+        MIN_WINDOW_WIDTH,
+        viewport.width - rect.x - 8,
+      );
+      const maxHeight = Math.max(
+        MIN_WINDOW_HEIGHT,
+        viewport.height - rect.y - 8,
+      );
+      const width = Math.min(
+        Math.max(startWidth + moveEvent.clientX - startX, MIN_WINDOW_WIDTH),
+        maxWidth,
+      );
+      const height = Math.min(
+        Math.max(startHeight + moveEvent.clientY - startY, MIN_WINDOW_HEIGHT),
+        maxHeight,
+      );
+      translationSession.setRect({ x: rect.x, y: rect.y, width, height });
+    };
+    const onUp = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
+    };
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
+  };
+
+  if (!content || !snapshot.rect || snapshot.hidden) return null;
+
+  const rect = snapshot.rect;
+  const autoSize = !isPinned && !manuallySized;
+  const maxAutoHeight = Math.max(
+    MIN_WINDOW_HEIGHT,
+    Math.round(window.innerHeight * TRANSIENT_WINDOW_MAX_HEIGHT_RATIO),
+  );
+  const style: CSSProperties = {
+    position: 'fixed',
+    left: rect.x,
+    top: rect.y,
+    width: rect.width,
+    height: autoSize ? 'auto' : rect.height,
+    maxHeight: autoSize ? maxAutoHeight : undefined,
+    zIndex: 60,
+  };
+
+  return (
+    <div
+      ref={rootRef}
+      data-testid="translation-card"
+      data-card-status={content.status}
+      data-card-mode={snapshot.mode}
+      data-translation-id={content.id}
+      className="flex flex-col overflow-hidden rounded-md border border-line bg-surface shadow-card"
+      style={style}
+    >
+      <div
+        data-testid="translation-window-header"
+        className="flex cursor-move select-none items-center gap-2 overflow-hidden border-b border-line bg-surface-2 px-2.5 py-1.5"
+        title={t('card.dragHint')}
+        onPointerDown={startDrag}
+      >
+        <Languages size={13} className="shrink-0 text-accent" />
+        <span className="truncate whitespace-nowrap text-[12px] font-semibold text-ink">
+          {isPinned ? t('card.pinnedTitle') : t('card.title')}
+        </span>
+        <span className="shrink-0 whitespace-nowrap rounded-sm bg-accent-soft px-1.5 py-0.5 text-[10.5px] text-accent">
+          {languageLabel(t, content.targetLanguage)}
+        </span>
+        {content.status === 'stopped' ? (
+          <span className="shrink-0 whitespace-nowrap rounded-sm bg-surface-3 px-1.5 py-0.5 text-[10.5px] text-ink-2">
+            {t('card.stopped')}
+          </span>
+        ) : null}
+        {content.profileName ? (
+          <span
+            className="min-w-0 flex-1 truncate text-right text-[10.5px] text-ink-3"
+            title={t('card.provider', {
+              name: content.profileName,
+              model: content.model,
+            })}
+          >
+            {t('card.provider', {
+              name: content.profileName,
+              model: content.model,
+            })}
+          </span>
+        ) : (
+          <div className="flex-1" />
+        )}
+        <button
+          type="button"
+          className={headerButtonClass}
+          data-testid="translation-pin"
+          onClick={() => {
+            if (isPinned) {
+              // Unpin keeps the pinned geometry: the window stops auto-sizing
+              // so it stays exactly where the pinned stage was.
+              setManuallySized(true);
+              translationSession.unpin();
+            } else {
+              pinWindow();
+            }
+          }}
+          title={isPinned ? t('card.unpinHint') : t('card.pinHint')}
+          aria-label={isPinned ? t('card.unpin') : t('card.pin')}
+        >
+          {isPinned ? <PinOff size={12} /> : <Pin size={12} />}
+        </button>
+        <button
+          type="button"
+          className={headerButtonClass}
+          data-testid="translation-close"
+          onClick={() => translationSession.dismiss()}
+          title={t('card.closeHint')}
+          aria-label={t('card.close')}
+        >
+          <X size={12} />
+        </button>
+      </div>
+      <div
+        data-testid="translation-body"
+        className="min-h-0 flex-1 overflow-auto px-3 py-2.5"
+      >
+        <CardBody content={content} t={t} showOriginal={showOriginal} />
+      </div>
+      <CardActions
+        content={content}
+        t={t}
+        showOriginal={showOriginal}
+        onToggleOriginal={() => setShowOriginal((value) => !value)}
+      />
+      <div
+        data-testid="translation-window-resize"
+        className="absolute bottom-0 right-0 flex h-4 w-4 cursor-nwse-resize items-end justify-end"
+        title={t('card.resizeHint')}
+        onPointerDown={startResize}
+      >
+        <svg
+          viewBox="0 0 16 16"
+          aria-hidden="true"
+          className="pointer-events-none mb-0.5 mr-0.5 h-2.5 w-2.5 text-ink-3"
+        >
+          <path
+            d="M3 13 L13 3 M8 13 L13 8"
+            stroke="currentColor"
+            strokeWidth="1.4"
+            fill="none"
+          />
+        </svg>
+      </div>
+    </div>
+  );
+}

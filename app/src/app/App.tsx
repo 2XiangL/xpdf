@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { platform } from '@/platform';
-import { TranslationCard } from '@/translation/TranslationCard';
+import { TranslationWindow } from '@/translation/TranslationWindow';
+import { translationSession } from '@/translation/useTranslationSession';
 import { HomeView } from '@/home/HomeView';
 import { ReaderView } from '@/reader/ReaderView';
 import { SettingsView } from '@/settings/SettingsView';
@@ -18,6 +19,12 @@ export function App() {
     void loadPreferences();
     void loadRecents();
   }, []);
+
+  useEffect(() => {
+    // Home and Settings dismiss a transient window and hide a pinned stage;
+    // returning to the reader restores the pinned stage with its content.
+    translationSession.routeChanged(route);
+  }, [route]);
 
   useEffect(() => {
     if (!import.meta.env.DEV) return;
@@ -52,7 +59,7 @@ export function App() {
         {route === 'settings' ? <SettingsView /> : null}
       </main>
       <Toasts />
-      <TranslationCard mode="pinned" />
+      <TranslationWindow />
     </div>
   );
 }

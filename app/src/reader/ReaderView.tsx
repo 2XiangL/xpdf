@@ -22,7 +22,6 @@ import { useReaderStore } from './store';
 import { useRecentsStore } from '@/recents/store';
 import { useT } from '@/i18n';
 import { translationSession } from '@/translation/useTranslationSession';
-import { TranslationCard } from '@/translation/TranslationCard';
 import { useAppStore } from '@/app/store';
 import { notify } from '@/app/notify';
 import { platform } from '@/platform';
@@ -49,6 +48,7 @@ export function ReaderView() {
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
+  const paneRef = useRef<HTMLDivElement>(null);
   const suppressScrollSync = useRef(false);
 
   const [document_, setDocument] = useState<PDFDocumentProxy | null>(null);
@@ -65,6 +65,8 @@ export function ReaderView() {
 
   useEffect(() => {
     if (tabs.length === 0 && useAppStore.getState().route === 'reader') {
+      // Closing the last document ends the translation and its pin mode.
+      translationSession.lastDocumentClosed();
       navigate('home');
     }
   }, [tabs.length, navigate]);
@@ -143,14 +145,20 @@ export function ReaderView() {
   const zoomMode = activeTab?.zoomMode ?? null;
 
   useEffect(() => {
-    // A viewport change rebuilds the text layer, so any range in it is stale.
+    // A tab or document switch invalidates a transient window; a pinned stage
+    // stays with the reading session. It also clears a selection from the
+    // document that is no longer active.
+    translationSession.documentChanged();
     setSelection(null);
     clearDomSelection();
-    const snapshot = translationSession.getSnapshot();
-    if (snapshot.translation && snapshot.mode !== 'pinned') {
-      translationSession.dismiss();
-    }
-  }, [activeTabId, scale, zoomMode]);
+  }, [activeTabId]);
+
+  useEffect(() => {
+    // A zoom or fit-width reflow rebuilds the text layer, so any range in it is
+    // stale. The floating window is viewport-fixed and is left untouched.
+    setSelection(null);
+    clearDomSelection();
+  }, [scale, zoomMode]);
 
   useEffect(() => {
     if (!activeTab) return;
@@ -322,17 +330,28 @@ export function ReaderView() {
 
   const translateSelection = useCallback(() => {
     if (!selection || !activeTab) return;
+    // The action is positioned inside the reader pane; the window lives in
+    // viewport coordinates, so translate the action's on-screen position.
+    const paneRect = paneRef.current?.getBoundingClientRect() ?? null;
     translationSession.start({
       text: selection.text,
       paragraph: selection.spansPages ? null : selection.paragraph,
       pageIndex: selection.pageIndex,
       spansPages: selection.spansPages,
       title: activeTab.title,
-      anchor: selection.anchor,
+      anchor:
+        actionPlacement && paneRect
+          ? {
+              left: paneRect.left + actionPlacement.left,
+              top: paneRect.top + actionPlacement.top,
+              width: actionSize.width,
+              height: actionSize.height,
+            }
+          : null,
     });
     setSelection(null);
     clearDomSelection();
-  }, [selection, activeTab]);
+  }, [selection, activeTab, actionPlacement, actionSize]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -577,7 +596,7 @@ export function ReaderView() {
             onSelectPage={(page) => scrollToPage(page)}
           />
         ) : null}
-        <div className="relative flex min-w-0 flex-1">
+        <div ref={paneRef} className="relative flex min-w-0 flex-1">
           <div
             ref={scrollRef}
             className="min-w-0 flex-1 overflow-auto bg-[#eef0f3]"
@@ -608,7 +627,6 @@ export function ReaderView() {
                   </div>
                 ))
               )}
-              <TranslationCard mode="anchored" />
             </div>
           </div>
           {actionPlacement ? (

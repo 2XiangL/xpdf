@@ -11,7 +11,16 @@ import {
   translateSelection,
   type TranslationRequest,
 } from './service';
+import {
+  defaultPinnedWindowRect,
+  resolveTransientWindowRect,
+  type WindowRect,
+  type WindowSize,
+} from './windowGeometry';
 
+export type { WindowRect } from './windowGeometry';
+
+/** The selection action's on-screen rect, in viewport coordinates. */
 export interface TranslationAnchor {
   left: number;
   top: number;
@@ -37,13 +46,6 @@ export type TranslationStatus =
 
 export type TranslationMode = 'transient' | 'pinned';
 
-export interface WindowRect {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
 export interface TranslationError {
   kind: AiErrorKind;
   detail: string | null;
@@ -62,12 +64,17 @@ export interface TranslationContent {
   model: string;
 }
 
+/** The app screens the session reacts to; only the reader hosts the window. */
+export type TranslationRoute = 'home' | 'reader' | 'settings';
+
 /** Everything the translation surface renders. Immutable; replaced on change. */
 export interface TranslationSessionSnapshot {
   translation: TranslationContent | null;
   mode: TranslationMode;
   rect: WindowRect | null;
   pinnedRect: WindowRect | null;
+  /** A pinned stage retained while the reader is not the active screen. */
+  hidden: boolean;
 }
 
 export interface TranslationSessionContext {
@@ -79,8 +86,12 @@ export interface TranslationSessionContext {
 export interface TranslationSessionDeps {
   ai: AiClient;
   getContext: () => TranslationSessionContext;
+  /** The app window in viewport pixels; window placement clamps against it. */
+  getViewport?: () => WindowSize;
   createId?: () => string;
 }
+
+const FALLBACK_VIEWPORT: WindowSize = { width: 1280, height: 800 };
 
 export interface TranslationSession {
   getSnapshot(): TranslationSessionSnapshot;
@@ -92,6 +103,12 @@ export interface TranslationSession {
   pin(): void;
   unpin(): void;
   setRect(rect: WindowRect): void;
+  /** The active document or tab changed. */
+  documentChanged(): void;
+  /** The app navigated to Home, Settings or back to the reader. */
+  routeChanged(route: TranslationRoute): void;
+  /** The last open document was closed. */
+  lastDocumentClosed(): void;
 }
 
 const EMPTY_SNAPSHOT: TranslationSessionSnapshot = {
@@ -99,13 +116,16 @@ const EMPTY_SNAPSHOT: TranslationSessionSnapshot = {
   mode: 'transient',
   rect: null,
   pinnedRect: null,
+  hidden: false,
 };
 
 export function createTranslationSession(
   deps: TranslationSessionDeps,
 ): TranslationSession {
-  const { ai, getContext, createId = () => crypto.randomUUID() } = deps;
+  const { ai, getContext, getViewport, createId = () => crypto.randomUUID() } = deps;
   let snapshot = EMPTY_SNAPSHOT;
+  const currentViewport = (): WindowSize =>
+    getViewport ? getViewport() : FALLBACK_VIEWPORT;
   const listeners = new Set<(snapshot: TranslationSessionSnapshot) => void>();
   let activeController: AbortController | null = null;
 
@@ -160,7 +180,30 @@ export function createTranslationSession(
     }
   }
 
-  const start = (input: TranslationInput): void => {
+  /**
+   * The window geometry for the translation about to start. A new translation
+   * keeps the pinned stage's geometry; a transient window opens at the action
+   * that started it. Retry keeps whatever geometry the window already has.
+   */
+  const placeWindow = (
+    input: TranslationInput,
+    keepGeometry: boolean,
+  ): WindowRect => {
+    if (snapshot.mode === 'pinned') {
+      return (
+        snapshot.rect ??
+        snapshot.pinnedRect ??
+        defaultPinnedWindowRect(currentViewport())
+      );
+    }
+    if (keepGeometry && snapshot.rect) return snapshot.rect;
+    return resolveTransientWindowRect(input.anchor, currentViewport());
+  };
+
+  const begin = (
+    input: TranslationInput,
+    options: { keepGeometry: boolean },
+  ): void => {
     activeController?.abort();
     const sessionContext = getContext();
     const controller = new AbortController();
@@ -175,7 +218,15 @@ export function createTranslationSession(
       profileName: sessionContext.profile?.name ?? '',
       model: sessionContext.profile?.model ?? '',
     };
-    publish({ ...snapshot, translation, mode: 'transient', rect: null });
+    const rect = placeWindow(input, options.keepGeometry);
+    publish({
+      ...snapshot,
+      translation,
+      rect,
+      pinnedRect:
+        snapshot.mode === 'pinned' ? snapshot.pinnedRect ?? rect : snapshot.pinnedRect,
+      hidden: snapshot.mode === 'pinned' ? snapshot.hidden : false,
+    });
     if (!sessionContext.profile) {
       if (activeController === controller) activeController = null;
       patchTranslation(translation.id, {
@@ -195,9 +246,21 @@ export function createTranslationSession(
     });
   };
 
+  const start = (input: TranslationInput): void => {
+    begin(input, { keepGeometry: false });
+  };
+
   const pin = (): void => {
     if (!snapshot.translation) return;
-    publish({ ...snapshot, mode: 'pinned' });
+    // Pinning never moves the window; it records the current geometry as the
+    // pinned stage's remembered geometry for the session.
+    const rect = snapshot.rect ?? snapshot.pinnedRect ?? defaultPinnedWindowRect(currentViewport());
+    publish({
+      ...snapshot,
+      mode: 'pinned',
+      rect,
+      pinnedRect: snapshot.rect ?? snapshot.pinnedRect ?? rect,
+    });
   };
 
   const unpin = (): void => {
@@ -214,16 +277,60 @@ export function createTranslationSession(
     });
   };
 
-  const clearSurface = (): void => {
+  const clearSurface = (options: { forgetGeometry?: boolean } = {}): void => {
     activeController?.abort();
     activeController = null;
-    publish({ ...snapshot, translation: null, mode: 'transient', rect: null });
+    publish({
+      ...snapshot,
+      translation: null,
+      mode: 'transient',
+      rect: null,
+      pinnedRect: options.forgetGeometry ? null : snapshot.pinnedRect,
+      hidden: false,
+    });
+  };
+
+  /** A transient window belongs to one document; a pinned stage outlives it. */
+  const documentChanged = (): void => {
+    if (snapshot.translation && snapshot.mode !== 'pinned') clearSurface();
+  };
+
+  /**
+   * Home and Settings dismiss a transient window and hide a pinned stage,
+   * which comes back with its content when the reader is shown again.
+   */
+  const routeChanged = (route: TranslationRoute): void => {
+    if (route === 'reader') {
+      if (snapshot.hidden) publish({ ...snapshot, hidden: false });
+      return;
+    }
+    if (!snapshot.translation) {
+      if (snapshot.hidden) publish({ ...snapshot, hidden: false });
+      return;
+    }
+    if (snapshot.mode === 'pinned') {
+      if (!snapshot.hidden) publish({ ...snapshot, hidden: true });
+      return;
+    }
+    clearSurface();
+  };
+
+  const lastDocumentClosed = (): void => clearSurface({ forgetGeometry: true });
+
+  const stop = (): void => {
+    const current = snapshot.translation;
+    if (!current) return;
+    if (current.status !== 'requesting' && current.status !== 'streaming') return;
+    activeController?.abort();
+    activeController = null;
+    patchTranslation(current.id, { status: 'stopped' });
   };
 
   const retry = (): void => {
-    const input = snapshot.translation?.input;
-    if (!input) return;
-    start(input);
+    const current = snapshot.translation;
+    if (!current) return;
+    if (current.status !== 'stopped' && current.status !== 'error') return;
+    begin(current.input, { keepGeometry: true });
   };
 
   return {
@@ -236,10 +343,13 @@ export function createTranslationSession(
     },
     start,
     retry,
-    stop: clearSurface,
-    dismiss: clearSurface,
+    stop,
+    dismiss: () => clearSurface(),
     pin,
     unpin,
     setRect,
+    documentChanged,
+    routeChanged,
+    lastDocumentClosed,
   };
 }
