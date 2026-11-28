@@ -31,7 +31,7 @@
 //   17-settings-general.png          settings: General (demo state control)
 //   18-reader-long.png               long document (40 pages)
 //
-// Env: XPDF_URL (app URL), XPDF_CDP_PORT (default 9333), XPDF_SHOTS,
+// Env: XPDF_URL (app URL), XPDF_CDP_PORT (default 9351), XPDF_SHOTS,
 //      XPDF_PROFILE, XPDF_CDP_EXTERNAL=1, CHROME_PATH.
 import { setTimeout as sleep } from 'node:timers/promises';
 import { join, resolve } from 'node:path';
@@ -531,6 +531,28 @@ async function main() {
     await waitForCard(cdp, 10000);
     await sleep(300);
     await shot(cdp, '13-reader-pinned-restored.png');
+
+    await goHome(cdp);
+    assert(await waitForGone(cdp, 'translation-card', 8000), 'pinned stage stayed visible on Home');
+    await sleep(300);
+    await shot(cdp, '12b-home-pinned-hidden.png');
+    const reopened = await cdp.evaluate(
+      "(() => {" +
+        "  const button = Array.from(document.querySelectorAll('button')).find((el) => (el.textContent || '').includes('Reading with AI'));" +
+        "  if (!button) return false;" +
+        "  button.click();" +
+        "  return true;" +
+        "})()",
+    );
+    assert(reopened, 'could not return to the reader from Home');
+    await cdp.waitFor(
+      "document.querySelector('[data-page-index=\"0\"] .textLayer span') !== null",
+      30000,
+      'reader restored from Home',
+    );
+    await waitForCard(cdp, 10000);
+    await sleep(300);
+    await shot(cdp, '13b-reader-pinned-restored-from-home.png');
 
     assert(await clickTestId(cdp, 'translation-close'), 'Close not found');
     assert(await waitForGone(cdp, 'translation-card', 8000), 'window did not close');
