@@ -34,8 +34,15 @@ Run from `app/`:
 | `pnpm capture:ui` | drive the web app in headless Chrome and save review screenshots |
 | `pnpm verify:samples` | validate the generated sample documents |
 | `pnpm check:selection` | drive real mouse selection in headless Chrome and verify text-layer selection (needs `pnpm dev` running, plus Chrome or Edge) |
+| `pnpm package:win` | build the portable Windows distribution into `release/` (run `pnpm build` first) |
 
 Review deep links in dev mode: `/?sample=sample-en`, `/?sample=sample-long`, `/?route=settings&tab=ai`.
+
+### Distribution
+
+`pnpm build && pnpm package:win` assembles a portable Windows build in `release/`: the folder `XPDF-<version>-win-x64/` plus the same folder zipped. It carries the Electron runtime, `electron/`, and the built renderer — no `node_modules` (the main process needs only Electron and node built-ins).
+
+There is no installer and no code signing in this first cut, so Windows SmartScreen warns on first run, and the app shows the default Electron icon. On hosts where Chromium's sandbox cannot start (this machine is one), launch `XPDF-no-sandbox.cmd` instead of `XPDF.exe`. Profiles, encrypted keys and recents live in `%APPDATA%\XPDF`; set `XPDF_USER_DATA=<dir>` to use another folder. `release/` is gitignored.
 
 ## Architecture
 
