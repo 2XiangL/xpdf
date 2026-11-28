@@ -21,7 +21,7 @@ import { resolveSelectionActionPlacement } from './selectionPlacement';
 import { useReaderStore } from './store';
 import { useRecentsStore } from '@/recents/store';
 import { useT } from '@/i18n';
-import { useTranslationStore } from '@/translation/store';
+import { translationSession } from '@/translation/useTranslationSession';
 import { TranslationCard } from '@/translation/TranslationCard';
 import { useAppStore } from '@/app/store';
 import { notify } from '@/app/notify';
@@ -146,8 +146,10 @@ export function ReaderView() {
     // A viewport change rebuilds the text layer, so any range in it is stale.
     setSelection(null);
     clearDomSelection();
-    const card = useTranslationStore.getState().card;
-    if (card && !card.pinned) useTranslationStore.getState().dismiss();
+    const snapshot = translationSession.getSnapshot();
+    if (snapshot.translation && snapshot.mode !== 'pinned') {
+      translationSession.dismiss();
+    }
   }, [activeTabId, scale, zoomMode]);
 
   useEffect(() => {
@@ -320,7 +322,7 @@ export function ReaderView() {
 
   const translateSelection = useCallback(() => {
     if (!selection || !activeTab) return;
-    useTranslationStore.getState().start({
+    translationSession.start({
       text: selection.text,
       paragraph: selection.spansPages ? null : selection.paragraph,
       pageIndex: selection.pageIndex,

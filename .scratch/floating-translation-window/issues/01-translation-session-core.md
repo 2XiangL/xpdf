@@ -4,9 +4,9 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] The translation lifecycle is owned by a DOM-free session module; UI components render its snapshot and dispatch intents rather than owning lifecycle state.
-- [ ] Today's app behaviour is unchanged: translate still streams into the anchored card, pinning still opens the panel, stop closes the card, and errors and retry behave as before.
-- [ ] Session tests cover start → streaming → complete, superseded requests aborting, error classification and retry, and dismissal; existing translation, protocol and platform tests stay green.
-- [ ] Typecheck, production build and the existing browser walkthrough pass.
+- [x] The translation lifecycle is owned by a DOM-free session module; UI components render its snapshot and dispatch intents rather than owning lifecycle state.
+- [x] Today's app behaviour is unchanged: translate still streams into the anchored card, pinning still opens the panel, stop closes the card, and errors and retry behave as before.
+- [x] Session tests cover start → streaming → complete, superseded requests aborting, error classification and retry, and dismissal; existing translation, protocol and platform tests stay green.
+- [x] Typecheck, production build and the existing browser walkthrough pass.

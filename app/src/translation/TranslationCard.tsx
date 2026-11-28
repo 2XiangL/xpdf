@@ -15,34 +15,34 @@ import type { TargetLanguage } from '@/platform/types';
 import { useAppStore } from '@/app/store';
 import { notify } from '@/app/notify';
 import { useT, type TFunction } from '@/i18n';
-import type { TranslationCardModel } from './store';
-import { useTranslationStore } from './store';
+import type { TranslationContent, TranslationMode, WindowRect } from './session';
+import { translationSession, useTranslationSession } from './useTranslationSession';
 
 function languageLabel(t: TFunction, language: TargetLanguage): string {
   return t(`settings.general.target.${language}`);
 }
 
 function CardBody({
-  card,
+  content,
   t,
   showOriginal,
 }: {
-  card: TranslationCardModel;
+  content: TranslationContent;
   t: TFunction;
   showOriginal: boolean;
 }) {
-  if (card.status === 'error' && card.errorKind) {
+  if (content.status === 'error' && content.error) {
     return (
       <div className="flex flex-col gap-2 text-[12.5px] leading-relaxed">
         <div className="font-medium text-danger">{t('card.errorTitle')}</div>
-        <div className="text-ink-2">{t(`error.${card.errorKind}`)}</div>
-        {card.errorDetail ? (
+        <div className="text-ink-2">{t(`error.${content.error.kind}`)}</div>
+        {content.error.detail ? (
           <details className="text-[11.5px] text-ink-3">
             <summary className="cursor-pointer select-none">
               {t('card.error.details')}
             </summary>
             <p className="mt-1 max-h-24 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-surface-2 p-1.5 font-mono text-[11px]">
-              {card.errorDetail}
+              {content.error.detail}
             </p>
           </details>
         ) : null}
@@ -50,12 +50,12 @@ function CardBody({
     );
   }
 
-  const text = card.text;
+  const text = content.text;
   if (!text) {
     return (
       <div className="flex items-center gap-2 text-[12.5px] text-ink-3">
         <Loader2 size={14} className="animate-spin" />
-        {card.status === 'requesting' ? t('card.requesting') : t('card.streaming')}
+        {content.status === 'requesting' ? t('card.requesting') : t('card.streaming')}
       </div>
     );
   }
@@ -64,7 +64,7 @@ function CardBody({
     <div className="flex flex-col gap-2">
       <div className="whitespace-pre-wrap break-words text-[13px] leading-relaxed text-ink">
         {text}
-        {card.status === 'streaming' ? (
+        {content.status === 'streaming' ? (
           <span className="ml-0.5 inline-block h-3.5 w-[2px] translate-y-0.5 animate-pulse bg-accent align-baseline" />
         ) : null}
       </div>
@@ -74,7 +74,7 @@ function CardBody({
             {t('card.original')}
           </div>
           <div className="max-h-28 overflow-auto whitespace-pre-wrap break-words text-[12px] leading-relaxed text-ink-2">
-            {card.input.text}
+            {content.input.text}
           </div>
         </div>
       ) : null}
@@ -83,27 +83,25 @@ function CardBody({
 }
 
 function CardActions({
-  card,
+  content,
+  pinned,
   t,
   showOriginal,
   onToggleOriginal,
 }: {
-  card: TranslationCardModel;
+  content: TranslationContent;
+  pinned: boolean;
   t: TFunction;
   showOriginal: boolean;
   onToggleOriginal: () => void;
 }) {
-  const stop = useTranslationStore((state) => state.stop);
-  const retry = useTranslationStore((state) => state.retry);
   const openSettings = useAppStore((state) => state.openSettings);
-  const setPinned = useTranslationStore((state) => state.setPinned);
-  const dismiss = useTranslationStore((state) => state.dismiss);
   const [copied, setCopied] = useState(false);
 
   const onCopy = () => {
-    if (!card.text) return;
+    if (!content.text) return;
     void navigator.clipboard
-      .writeText(card.text)
+      .writeText(content.text)
       .then(() => {
         setCopied(true);
         notify('toast.copied');
@@ -117,26 +115,34 @@ function CardActions({
 
   return (
     <div className="flex items-center gap-0.5 border-t border-line px-1.5 py-1">
-      <button type="button" className={actionClass} onClick={onCopy} disabled={!card.text}>
+      <button type="button" className={actionClass} onClick={onCopy} disabled={!content.text}>
         {copied ? <Check size={12} /> : <Copy size={12} />}
         {t('card.copy')}
       </button>
       <button type="button" className={actionClass} onClick={onToggleOriginal}>
         {showOriginal ? t('card.hideOriginal') : t('card.showOriginal')}
       </button>
-      {card.status === 'requesting' || card.status === 'streaming' ? (
-        <button type="button" className={actionClass} onClick={stop}>
+      {content.status === 'requesting' || content.status === 'streaming' ? (
+        <button
+          type="button"
+          className={actionClass}
+          onClick={() => translationSession.stop()}
+        >
           <Square size={11} />
           {t('card.stop')}
         </button>
       ) : null}
-      {card.status === 'error' && card.errorKind !== 'too-long' ? (
-        <button type="button" className={actionClass} onClick={retry}>
+      {content.status === 'error' && content.error && content.error.kind !== 'too-long' ? (
+        <button
+          type="button"
+          className={actionClass}
+          onClick={() => translationSession.retry()}
+        >
           <RefreshCw size={11} />
           {t('card.retry')}
         </button>
       ) : null}
-      {card.status === 'error' && card.canOpenSettings ? (
+      {content.status === 'error' && content.error?.canOpenSettings ? (
         <button
           type="button"
           className={actionClass}
@@ -149,16 +155,18 @@ function CardActions({
       <button
         type="button"
         className={actionClass}
-        onClick={() => setPinned(!card.pinned)}
-        title={card.pinned ? t('card.unpin') : t('card.pin')}
+        onClick={() =>
+          pinned ? translationSession.unpin() : translationSession.pin()
+        }
+        title={pinned ? t('card.unpin') : t('card.pin')}
       >
-        {card.pinned ? <PinOff size={12} /> : <Pin size={12} />}
-        {card.pinned ? t('card.unpin') : t('card.pin')}
+        {pinned ? <PinOff size={12} /> : <Pin size={12} />}
+        {pinned ? t('card.unpin') : t('card.pin')}
       </button>
       <button
         type="button"
         className={actionClass}
-        onClick={dismiss}
+        onClick={() => translationSession.dismiss()}
         title={t('card.close')}
         aria-label={t('card.close')}
       >
@@ -168,24 +176,29 @@ function CardActions({
   );
 }
 
-function usePinnedDrag(card: TranslationCardModel | null): {
-  onPointerDown: (event: ReactPointerEvent<HTMLElement>) => void;
-  panelStyle: CSSProperties;
-} {
-  const setPanel = useTranslationStore((state) => state.setPanel);
-  const panel = card?.panel ?? {
+function defaultPinnedRect(): WindowRect {
+  return {
     x: Math.max(16, window.innerWidth - 420),
     y: 96,
     width: 380,
     height: 320,
   };
+}
+
+function usePinnedDrag(
+  mode: TranslationMode,
+  rect: WindowRect | null,
+): {
+  onPointerDown: (event: ReactPointerEvent<HTMLElement>) => void;
+  panelStyle: CSSProperties;
+} {
+  const panel = rect ?? defaultPinnedRect();
   const dragRef = useRef<{ startX: number; startY: number; x: number; y: number } | null>(null);
 
   useEffect(() => {
-    if (!card || card.panel) return;
-    setPanel(panel);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [card?.id, card?.panel]);
+    if (mode !== 'pinned' || rect) return;
+    translationSession.setRect(defaultPinnedRect());
+  }, [mode, rect]);
 
   const onPointerDown = (event: ReactPointerEvent<HTMLElement>) => {
     if ((event.target as HTMLElement).closest('button')) return;
@@ -208,7 +221,7 @@ function usePinnedDrag(card: TranslationCardModel | null): {
         Math.max(0, drag.y + moveEvent.clientY - drag.startY),
         window.innerHeight - 80,
       );
-      setPanel({ ...panel, x: nextX, y: nextY });
+      translationSession.setRect({ ...panel, x: nextX, y: nextY });
     };
     const onUp = () => {
       dragRef.current = null;
@@ -232,7 +245,7 @@ function usePinnedDrag(card: TranslationCardModel | null): {
 }
 
 function CardShell({
-  card,
+  content,
   t,
   children,
   footer,
@@ -241,7 +254,7 @@ function CardShell({
   style,
   className = '',
 }: {
-  card: TranslationCardModel;
+  content: TranslationContent;
   t: TFunction;
   children: ReactNode;
   footer: ReactNode;
@@ -253,7 +266,7 @@ function CardShell({
   return (
     <div
       data-testid="translation-card"
-      data-card-status={card.status}
+      data-card-status={content.status}
       className={`flex flex-col overflow-hidden rounded-md border border-line bg-surface shadow-card ${className}`}
       style={style}
     >
@@ -264,16 +277,16 @@ function CardShell({
         <Languages size={13} className="text-accent" />
         <span className="text-[12px] font-semibold text-ink">{t('card.title')}</span>
         <span className="rounded-sm bg-accent-soft px-1.5 py-0.5 text-[10.5px] text-accent">
-          {languageLabel(t, card.targetLanguage)}
+          {languageLabel(t, content.targetLanguage)}
         </span>
         <div className="flex-1" />
         {headerExtra}
-        {card.profileName ? (
+        {content.profileName ? (
           <span
             className="max-w-40 truncate text-[10.5px] text-ink-3"
-            title={t('card.provider', { name: card.profileName, model: card.model })}
+            title={t('card.provider', { name: content.profileName, model: content.model })}
           >
-            {t('card.provider', { name: card.profileName, model: card.model })}
+            {t('card.provider', { name: content.profileName, model: content.model })}
           </span>
         ) : null}
       </div>
@@ -285,44 +298,43 @@ function CardShell({
 
 export function TranslationCard({ mode }: { mode: 'anchored' | 'pinned' }) {
   const t = useT();
-  const card = useTranslationStore((state) => state.card);
-  const dismiss = useTranslationStore((state) => state.dismiss);
-  const setPinned = useTranslationStore((state) => state.setPinned);
+  const snapshot = useTranslationSession();
+  const content = snapshot.translation;
+  const isPinned = snapshot.mode === 'pinned';
+  const pinned = mode === 'pinned';
+  const visible = Boolean(content) && isPinned === pinned;
   const [showOriginal, setShowOriginal] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
-  const isPinned = Boolean(card?.pinned);
-  const pinned = mode === 'pinned';
-  const visible = Boolean(card) && isPinned === pinned;
-  const drag = usePinnedDrag(card);
+  const drag = usePinnedDrag(snapshot.mode, snapshot.rect);
 
   useEffect(() => {
     setShowOriginal(false);
-  }, [card?.id]);
+  }, [content?.id]);
 
   useEffect(() => {
     if (!visible || pinned) return;
     const onPointerDown = (event: PointerEvent) => {
       const target = event.target as Node;
-      if (ref.current && !ref.current.contains(target)) dismiss();
+      if (ref.current && !ref.current.contains(target)) translationSession.dismiss();
     };
     document.addEventListener('pointerdown', onPointerDown, true);
     return () => document.removeEventListener('pointerdown', onPointerDown, true);
-  }, [visible, pinned, dismiss]);
+  }, [visible, pinned]);
 
   useEffect(() => {
     if (!visible) return;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !isPinned) dismiss();
+      if (event.key === 'Escape' && !isPinned) translationSession.dismiss();
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [visible, isPinned, dismiss]);
+  }, [visible, isPinned]);
 
-  if (!card || !visible) return null;
+  if (!content || !visible) return null;
 
   const declared = (
     <CardShell
-      card={card}
+      content={content}
       t={t}
       onDragStart={pinned ? drag.onPointerDown : undefined}
       style={
@@ -330,10 +342,10 @@ export function TranslationCard({ mode }: { mode: 'anchored' | 'pinned' }) {
           ? { ...drag.panelStyle, position: 'fixed', zIndex: 60 }
           : {
               position: 'absolute',
-              left: card.input.anchor?.left ?? 24,
+              left: content.input.anchor?.left ?? 24,
               top:
-                (card.input.anchor?.top ?? 24) +
-                (card.input.anchor?.height ?? 0) +
+                (content.input.anchor?.top ?? 24) +
+                (content.input.anchor?.height ?? 0) +
                 8,
               width: 360,
               maxHeight: '46vh',
@@ -341,11 +353,11 @@ export function TranslationCard({ mode }: { mode: 'anchored' | 'pinned' }) {
             }
       }
       headerExtra={
-        card.pinned ? (
+        isPinned ? (
           <button
             type="button"
             className="rounded-sm p-0.5 text-ink-3 hover:bg-surface-3 hover:text-ink"
-            onClick={() => setPinned(false)}
+            onClick={() => translationSession.unpin()}
             title={t('card.unpin')}
           >
             <PinOff size={12} />
@@ -354,14 +366,15 @@ export function TranslationCard({ mode }: { mode: 'anchored' | 'pinned' }) {
       }
       footer={
         <CardActions
-          card={card}
+          content={content}
+          pinned={isPinned}
           t={t}
           showOriginal={showOriginal}
           onToggleOriginal={() => setShowOriginal((value) => !value)}
         />
       }
     >
-      <CardBody card={card} t={t} showOriginal={showOriginal} />
+      <CardBody content={content} t={t} showOriginal={showOriginal} />
     </CardShell>
   );
 
