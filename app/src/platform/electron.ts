@@ -146,14 +146,22 @@ function createElectronAiClient(host: ElectronBridge): AiClient {
       request.signal.addEventListener('abort', onAbort, { once: true });
 
       try {
-        await host.streamStart({
-          requestId,
-          url: built.url,
-          headers: built.headers,
-          body: built.body ?? '',
-          profileId: request.profile.id,
-          allowEmptyKey: presetById(request.profile.presetId)?.keyOptional ?? false,
-        });
+        // Stream start is fire-and-forget: consume deltas as bridge events
+        // arrive instead of waiting for the host to acknowledge the request.
+        // A rejected start fails the queue so it keeps the same error
+        // classification as every other transport failure.
+        host
+          .streamStart({
+            requestId,
+            url: built.url,
+            headers: built.headers,
+            body: built.body ?? '',
+            profileId: request.profile.id,
+            allowEmptyKey: presetById(request.profile.presetId)?.keyOptional ?? false,
+          })
+          .catch((error: unknown) => {
+            queue.fail(error instanceof Error ? error : new Error(String(error)));
+          });
         for await (const delta of adapter.parseDeltas(queue.iterate())) {
           if (request.signal.aborted) {
             throw new DOMException('Aborted', 'AbortError');

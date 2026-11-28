@@ -207,6 +207,7 @@ export interface ElectronBridge {
   secretsSet(profileId: string, apiKey: string): Promise<void>;
   secretsHint(profileId: string): Promise<string | null>;
   secretsClear(profileId: string): Promise<void>;
+  /** Fire-and-forget: resolves once the host has accepted the request, not when the stream ends. */
   streamStart(payload: StreamStartPayload): Promise<void>;
   streamCancel(requestId: string): Promise<void>;
   onStreamEvent(callback: (event: StreamEvent) => void): void;

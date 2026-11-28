@@ -5,6 +5,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
 const { app, BrowserWindow, dialog, ipcMain, net, protocol, safeStorage } = require('electron');
+const { startProviderStream } = require('./provider-stream.cjs');
 
 if (process.env.XPDF_USER_DATA) {
   app.setPath('userData', path.resolve(process.env.XPDF_USER_DATA));
@@ -330,83 +331,50 @@ function registerIpc() {
   });
   ipcMain.on('window:close', () => mainWindow?.close());
 
-  ipcMain.handle('ai:start', async (event, payload) => {
+  // Stream start is fire-and-forget: the IPC call returns immediately and the
+  // provider request runs in the background, emitting chunk events while the
+  // response is still being read. Awaited start used to buffer the whole
+  // response before the renderer saw anything.
+  ipcMain.handle('ai:start', (event, payload) => {
     const { requestId, url, headers, body, profileId, allowEmptyKey } = payload ?? {};
     const sender = event.sender;
     if (!requestId || typeof url !== 'string') return;
+    const emit = (streamEvent) => {
+      sendStreamEvent(sender, { requestId, ...streamEvent });
+    };
     if (!isValidEndpoint(url)) {
-      sendStreamEvent(sender, {
-        requestId,
-        type: 'error',
-        status: 400,
-        body: 'Invalid provider endpoint URL',
-      });
-      return;
-    }
-    let authHeaders;
-    try {
-      authHeaders = await injectKey(headers, profileId, allowEmptyKey);
-    } catch {
-      sendStreamEvent(sender, {
-        requestId,
-        type: 'error',
-        status: 401,
-        body: 'No API key is stored for this provider',
-      });
+      emit({ type: 'error', status: 400, body: 'Invalid provider endpoint URL' });
       return;
     }
 
     const controller = new AbortController();
     activeRequests.set(requestId, controller);
-    try {
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: authHeaders,
-        body: body ?? '',
-        signal: controller.signal,
-      });
-      if (!response.ok) {
-        const text = await response.text().catch(() => '');
-        sendStreamEvent(sender, {
-          requestId,
-          type: 'error',
-          status: response.status,
-          body: text,
-        });
-        return;
-      }
-      if (!response.body) {
-        sendStreamEvent(sender, {
-          requestId,
-          type: 'error',
-          status: 502,
-          body: 'The provider returned an empty response body',
-        });
-        return;
-      }
-      const reader = response.body.getReader();
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done || controller.signal.aborted) break;
-        if (value) {
-          sendStreamEvent(sender, { requestId, type: 'chunk', chunk: value });
+    void (async () => {
+      try {
+        if (controller.signal.aborted) return;
+        let authHeaders;
+        try {
+          authHeaders = await injectKey(headers, profileId, allowEmptyKey);
+        } catch {
+          emit({
+            type: 'error',
+            status: 401,
+            body: 'No API key is stored for this provider',
+          });
+          return;
         }
+        if (controller.signal.aborted) return;
+        await startProviderStream({
+          url,
+          headers: authHeaders,
+          body: body ?? '',
+          signal: controller.signal,
+          emit,
+        }).completion;
+      } finally {
+        activeRequests.delete(requestId);
       }
-      sendStreamEvent(sender, { requestId, type: 'done' });
-    } catch (error) {
-      if (controller.signal.aborted) {
-        sendStreamEvent(sender, { requestId, type: 'done' });
-      } else {
-        sendStreamEvent(sender, {
-          requestId,
-          type: 'error',
-          status: 0,
-          body: error instanceof Error ? error.message : String(error),
-        });
-      }
-    } finally {
-      activeRequests.delete(requestId);
-    }
+    })();
   });
 
   ipcMain.handle('ai:cancel', (_event, requestId) => {

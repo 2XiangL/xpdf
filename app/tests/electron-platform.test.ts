@@ -7,6 +7,7 @@ import type {
   StreamStartPayload,
 } from '@/platform/types';
 import { createElectronPlatform } from '@/platform/electron';
+import { NetworkError } from '@/providers/errors';
 
 const profile: AiProfile = {
   id: 'profile-demo',
@@ -29,6 +30,7 @@ interface FakeHost extends ElectronBridge {
 
 function createFakeHost(
   streamScript: (payload: StreamStartPayload, emit: (event: StreamEvent) => void) => void = () => undefined,
+  options: { startGate?: Promise<void>; startReject?: Error } = {},
 ): FakeHost {
   const storage = new Map<string, unknown>();
   const storedKeys = new Map<string, string>();
@@ -58,6 +60,8 @@ function createFakeHost(
     streamStart: async (payload) => {
       starts.push(payload);
       streamScript(payload, host.emit);
+      if (options.startReject) throw options.startReject;
+      if (options.startGate) await options.startGate;
     },
     streamCancel: async (requestId) => {
       cancelled.push(requestId);
@@ -150,6 +154,99 @@ describe('electron platform contract', () => {
       'https://api.deepseek.com/v1/chat/completions',
     );
     expect(host.starts[0]?.headers.Authorization).toContain('@@XPDF_API_KEY@@');
+  });
+
+  it('consumes deltas while stream start is still pending', async () => {
+    let releaseStart = () => {};
+    const startGate = new Promise<void>((resolve) => {
+      releaseStart = resolve;
+    });
+    host = createFakeHost(
+      (payload, emit) => {
+        setTimeout(() => {
+          emit({
+            requestId: payload.requestId,
+            type: 'chunk',
+            chunk: encoder.encode(
+              'data: {"choices":[{"delta":{"content":"你"}}]}\n\n',
+            ),
+          });
+          emit({ requestId: payload.requestId, type: 'done' });
+        }, 0);
+      },
+      { startGate },
+    );
+    const platform = createElectronPlatform(host);
+    const deltas: string[] = [];
+    let finished = false;
+    const drained = (async () => {
+      for await (const delta of platform.ai.streamText({
+        profile,
+        messages: [{ role: 'user', content: 'Hello' }],
+        targetLanguage: 'zh-CN',
+        signal: new AbortController().signal,
+      })) {
+        deltas.push(delta);
+      }
+      finished = true;
+    })();
+
+    // The host has not acknowledged the start yet; deltas still flow because
+    // the adapter consumes events instead of waiting for the start call.
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(deltas.join('')).toBe('你');
+    expect(finished).toBe(true);
+
+    releaseStart();
+    await drained;
+  });
+
+  it('cancels the provider request when the stream is abandoned', async () => {
+    host = createFakeHost((payload, emit) => {
+      setTimeout(() => {
+        emit({
+          requestId: payload.requestId,
+          type: 'chunk',
+          chunk: encoder.encode(
+            'data: {"choices":[{"delta":{"content":"你"}}]}\n\n',
+          ),
+        });
+      }, 0);
+    });
+    const platform = createElectronPlatform(host);
+    const controller = new AbortController();
+    const deltas: string[] = [];
+
+    for await (const delta of platform.ai.streamText({
+      profile,
+      messages: [{ role: 'user', content: 'Hello' }],
+      targetLanguage: 'zh-CN',
+      signal: controller.signal,
+    })) {
+      deltas.push(delta);
+      controller.abort();
+    }
+
+    expect(deltas).toEqual(['你']);
+    expect(host.cancelled).toEqual([host.starts[0]?.requestId]);
+  });
+
+  it('surfaces a failed stream start as a stream error', async () => {
+    host = createFakeHost(() => undefined, {
+      startReject: new NetworkError('host transport unavailable'),
+    });
+    const platform = createElectronPlatform(host);
+
+    await expect(async () => {
+      for await (const _ of platform.ai.streamText({
+        profile,
+        messages: [{ role: 'user', content: 'Hello' }],
+        targetLanguage: 'zh-CN',
+        signal: new AbortController().signal,
+      })) {
+        // drain
+      }
+    }).rejects.toThrow('host transport unavailable');
   });
 
   it('maps provider errors from the bridge', async () => {

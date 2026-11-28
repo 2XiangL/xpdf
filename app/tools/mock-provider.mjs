@@ -3,6 +3,9 @@ import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
 
 const PORT = Number(process.env.MOCK_PROVIDER_PORT ?? 8790);
+// Delay between streamed chunks. Raise it to prove that a long translation
+// with regular data keeps streaming past the old accidental 30 s cap.
+const CHUNK_DELAY_MS = Number(process.env.MOCK_PROVIDER_DELAY_MS ?? 50);
 const LOG_FILE = fileURLToPath(new URL('./mock-provider.log', import.meta.url));
 const CHUNKS = ['这是一个', '由本地', '模拟服务', '返回的', '流式翻译', '结果。', '\n\n', '它验证了', '主进程中的', '密钥注入', '与流式传输。'];
 
@@ -60,7 +63,7 @@ const server = createServer((request, response) => {
           object: 'chat.completion.chunk',
           choices: [{ index: 0, delta: { content: CHUNKS[index++] } }],
         });
-      }, 50);
+      }, CHUNK_DELAY_MS);
       return;
     }
 
@@ -92,7 +95,7 @@ const server = createServer((request, response) => {
           },
           'content_block_delta',
         );
-      }, 50);
+      }, CHUNK_DELAY_MS);
       return;
     }
 
@@ -120,7 +123,7 @@ const server = createServer((request, response) => {
           { type: 'response.output_text.delta', delta: CHUNKS[index++] },
           'response.output_text.delta',
         );
-      }, 50);
+      }, CHUNK_DELAY_MS);
       return;
     }
 

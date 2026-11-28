@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AiClient, AiProfile, AiStreamRequest } from '@/platform/types';
 import { AiError } from '@/platform/types';
 import { ProviderHttpError } from '@/providers/errors';
@@ -182,10 +182,111 @@ describe('translateSelection', () => {
     );
   });
 
+
   it('rejects selections above the limit', () => {
     expect(() =>
       assertSelectionWithinLimit('x'.repeat(MAX_SELECTION_CHARS + 1)),
     ).toThrowError(AiError);
     expect(() => assertSelectionWithinLimit('short')).not.toThrow();
+  });
+});
+
+/** A provider that emits one token per gap, honouring the abort signal. */
+function gapClient(gaps: number[]): { client: AiClient; signals: AbortSignal[] } {
+  const signals: AbortSignal[] = [];
+  const client: AiClient = {
+    async *streamText(request) {
+      signals.push(request.signal);
+      for (const gap of gaps) {
+        await new Promise<void>((resolve, reject) => {
+          if (request.signal.aborted) {
+            reject(new DOMException('Aborted', 'AbortError'));
+            return;
+          }
+          const timer = setTimeout(() => {
+            request.signal.removeEventListener('abort', onAbort);
+            resolve();
+          }, gap);
+          const onAbort = () => {
+            clearTimeout(timer);
+            reject(new DOMException('Aborted', 'AbortError'));
+          };
+          request.signal.addEventListener('abort', onAbort, { once: true });
+        });
+        yield '字';
+      }
+    },
+    async listModels() {
+      return [];
+    },
+    async testConnection() {
+      return { latencyMs: 0, model: profile.model };
+    },
+  };
+  return { client, signals };
+}
+
+describe('translation timeouts', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('judges idleness per token so regular data outlives 30 s of total time', async () => {
+    vi.useFakeTimers();
+    const startedAt = Date.now();
+    const { client } = gapClient([
+      10_000, 10_000, 10_000, 10_000, 10_000, 10_000, 10_000,
+    ]);
+    const iterator = translateSelection(baseRequest(), client);
+    const received: string[] = [];
+
+    for (let index = 0; index < 7; index += 1) {
+      const next = iterator.next();
+      await vi.advanceTimersByTimeAsync(10_000);
+      const result = await next;
+      if (result.done) throw new Error('stream ended before all tokens arrived');
+      received.push(result.value);
+    }
+    const done = await iterator.next();
+
+    expect(received).toHaveLength(7);
+    expect(done.done).toBe(true);
+    expect(Date.now() - startedAt).toBe(70_000);
+  });
+
+  it('times out after 30 s without a token and aborts the provider request', async () => {
+    vi.useFakeTimers();
+    const { client, signals } = gapClient([10_000, 1_000_000]);
+    const iterator = translateSelection(baseRequest(), client);
+
+    const first = iterator.next();
+    await vi.advanceTimersByTimeAsync(10_000);
+    const firstResult = await first;
+    if (firstResult.done) throw new Error('expected the first token');
+    expect(firstResult.value).toBe('字');
+
+    const second = iterator.next();
+    // Attach the rejection expectation before advancing the clock so the
+    // rejection is observed by the test, not by the runner.
+    const timedOut = expect(second).rejects.toMatchObject({ kind: 'timeout' });
+    await vi.advanceTimersByTimeAsync(30_001);
+    await timedOut;
+
+    expect(signals[0]?.aborted).toBe(true);
+  });
+
+  it('still enforces the 120 s overall limit even with regular tokens', async () => {
+    vi.useFakeTimers();
+    const { client } = gapClient([25_000, 25_000, 25_000, 25_000, 25_000, 25_000]);
+    const iterator = translateSelection(baseRequest(), client);
+
+    for (let index = 0; index < 5; index += 1) {
+      const next = iterator.next();
+      await vi.advanceTimersByTimeAsync(25_000);
+      const result = await next;
+      if (result.done) throw new Error('stream ended before the total limit');
+    }
+
+    await expect(iterator.next()).rejects.toMatchObject({ kind: 'timeout' });
   });
 });

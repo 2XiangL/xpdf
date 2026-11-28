@@ -100,16 +100,26 @@ export async function* translateSelection(
     customInstructions: request.profile.customInstructions,
   });
 
+  // This generator owns the provider exchange: when translation stops for any
+  // reason (completion, idle or total timeout, error, or an abandoned consumer)
+  // the provider request is aborted so the transport closes its reader and any
+  // pending await settles instead of leaking until the provider finishes.
+  const controller = new AbortController();
+  const forwardAbort = () => controller.abort();
+  if (request.signal.aborted) controller.abort();
+  else request.signal.addEventListener('abort', forwardAbort, { once: true });
+
   const iterator = ai
     .streamText({
       profile: request.profile,
       messages,
       targetLanguage: request.targetLanguage,
-      signal: request.signal,
+      signal: controller.signal,
     })
     [Symbol.asyncIterator]();
 
   let received = false;
+  let completed = false;
   const startedAt = Date.now();
   try {
     for (;;) {
@@ -121,13 +131,18 @@ export async function* translateSelection(
         IDLE_TIMEOUT_MS,
         'The provider stopped responding',
       );
-      if (next.done) break;
+      if (next.done) {
+        completed = true;
+        break;
+      }
       received = true;
       yield next.value;
     }
   } catch (error) {
     throw normalizeTranslationError(error, request.signal);
   } finally {
+    request.signal.removeEventListener('abort', forwardAbort);
+    if (!completed) controller.abort();
     const returned = iterator.return?.();
     if (returned) await returned.catch(() => undefined);
   }

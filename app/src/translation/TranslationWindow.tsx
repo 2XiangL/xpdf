@@ -1,5 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
-import type { CSSProperties, PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type {
+  CSSProperties,
+  PointerEvent as ReactPointerEvent,
+  WheelEvent as ReactWheelEvent,
+} from 'react';
 import {
   Check,
   Copy,
@@ -28,6 +32,9 @@ import {
 function windowViewport(): WindowSize {
   return { width: window.innerWidth, height: window.innerHeight };
 }
+
+/** Distance from the bottom of the content that still counts as "at the bottom". */
+const FOLLOW_BOTTOM_THRESHOLD = 24;
 
 function languageLabel(t: TFunction, language: TargetLanguage): string {
   return t(`settings.general.target.${language}`);
@@ -252,13 +259,43 @@ export function TranslationWindow() {
   const [showOriginal, setShowOriginal] = useState(false);
   const [manuallySized, setManuallySized] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const followingRef = useRef(true);
 
   useEffect(() => {
     setShowOriginal(false);
+    // A new translation starts following the newest text again.
+    followingRef.current = true;
     // A new translation replaces a transient window with a fresh auto-sized
     // one; a pinned stage keeps the size the reader gave it.
     if (snapshot.mode === 'transient') setManuallySized(false);
   }, [content?.id]);
+
+  // While streaming, follow the newest text but only while the reader is at
+  // the bottom of the content. A scroll or wheel up stops following; scrolling
+  // back to the bottom resumes it. The assignment already happens in the frame
+  // that painted the coalesced text, so the caret never trails behind.
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    if (!body || !followingRef.current) return;
+    body.scrollTop = body.scrollHeight;
+  }, [content?.id, content?.text]);
+
+  const handleBodyScroll = () => {
+    const body = bodyRef.current;
+    if (!body) return;
+    followingRef.current =
+      body.scrollHeight - body.scrollTop - body.clientHeight <=
+      FOLLOW_BOTTOM_THRESHOLD;
+  };
+
+  const handleBodyWheel = (event: ReactWheelEvent<HTMLDivElement>) => {
+    const body = bodyRef.current;
+    if (!body || event.deltaY >= 0) return;
+    // A wheel up that can move the text stops following immediately; the
+    // scroll handler then keeps the state in sync.
+    if (body.scrollTop > 0) followingRef.current = false;
+  };
 
   // Transient windows dismiss on an outside pointer-down; pinned stages do not.
   useEffect(() => {
@@ -499,8 +536,11 @@ export function TranslationWindow() {
         </button>
       </div>
       <div
+        ref={bodyRef}
         data-testid="translation-body"
         className="min-h-0 flex-1 overflow-auto px-3 py-2.5"
+        onScroll={handleBodyScroll}
+        onWheel={handleBodyWheel}
       >
         <CardBody content={content} t={t} showOriginal={showOriginal} />
       </div>

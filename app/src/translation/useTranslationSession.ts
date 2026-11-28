@@ -26,9 +26,43 @@ export const translationSession = createTranslationSession({
   }),
 });
 
+// The session publishes every delta and every drag/resize intent; the window
+// paints at most once per animation frame so provider bursts stay smooth and
+// status changes still reach the DOM within the frame they happened in.
+let visibleSnapshot = translationSession.getSnapshot();
+let pendingSnapshot: TranslationSessionSnapshot | null = null;
+let frame: number | null = null;
+const listeners = new Set<() => void>();
+
+function flush(): void {
+  frame = null;
+  if (!pendingSnapshot) return;
+  visibleSnapshot = pendingSnapshot;
+  pendingSnapshot = null;
+  for (const listener of listeners) listener();
+}
+
+function schedule(): void {
+  if (frame !== null) return;
+  frame = requestAnimationFrame(flush);
+}
+
+translationSession.subscribe((snapshot) => {
+  pendingSnapshot = snapshot;
+  schedule();
+});
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+function getSnapshot(): TranslationSessionSnapshot {
+  return visibleSnapshot;
+}
+
 export function useTranslationSession(): TranslationSessionSnapshot {
-  return useSyncExternalStore(
-    translationSession.subscribe,
-    translationSession.getSnapshot,
-  );
+  return useSyncExternalStore(subscribe, getSnapshot);
 }
