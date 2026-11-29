@@ -21,6 +21,12 @@ function line(top: number, left: number, right: number, height = 16): SelectionR
   return { left, top, right, bottom: top + height };
 }
 
+/** The caret position at the centre of the line the focus sits on. */
+function focusOn(rects: readonly SelectionRect[], index: number) {
+  const rect = rects[index] as SelectionRect;
+  return { left: (rect.left + rect.right) / 2, top: (rect.top + rect.bottom) / 2 };
+}
+
 function place(endRect: SelectionRect | null, scroll = NO_SCROLL) {
   return resolveSelectionActionPlacement({
     endRect,
@@ -73,20 +79,30 @@ describe('resolveSelectionActionPlacement', () => {
     expect(place(line(-300, 300, 1200))).not.toBeNull();
   });
 
-  it('uses the last line of a multi-line selection, not the first', () => {
+  it('uses the focus line of a multi-line selection, not the last rect in document order', () => {
     const rects = [line(200, 100, 500), line(220, 100, 540), line(240, 100, 300)];
-    const end = selectionEndRect(rects);
+    const end = selectionEndRect(rects, focusOn(rects, 2));
     expect(end).toEqual(rects[2]);
     expect(place(end)).toEqual({ left: 200, top: 256 + SELECTION_ACTION_GAP, side: 'below' });
   });
 
-  it('ignores collapsed fragments at the end of a selection', () => {
-    const rects = [line(200, 100, 500), { left: 300, top: 240, right: 300, bottom: 256 }];
-    expect(selectionEndRect(rects)).toEqual(rects[0]);
+  it('uses the focus line after a backward drag, not the anchor line', () => {
+    // The reader dragged from the third line up to the second, so the range
+    // focus (where the drag finished) is the second line even though the range
+    // rects arrive in document order.
+    const rects = [line(200, 100, 500), line(220, 100, 540), line(240, 100, 300)];
+    const end = selectionEndRect(rects, focusOn(rects, 1));
+    expect(end).toEqual(rects[1]);
+    expect(place(end)).toEqual({ left: 440, top: 236 + SELECTION_ACTION_GAP, side: 'below' });
   });
 
-  it('produces no action without an end rect', () => {
-    expect(selectionEndRect([])).toBeNull();
+  it('ignores collapsed fragments at the focus line', () => {
+    const rects = [line(200, 100, 500), { left: 300, top: 240, right: 300, bottom: 256 }];
+    expect(selectionEndRect(rects, focusOn(rects, 0))).toEqual(rects[0]);
+  });
+
+  it('produces no action without a drawable end rect', () => {
+    expect(selectionEndRect([], null)).toBeNull();
     expect(place(null)).toBeNull();
   });
 
