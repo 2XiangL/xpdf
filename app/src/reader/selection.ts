@@ -20,19 +20,33 @@ export interface PendingSelection {
 }
 
 /**
- * The range's focus (where the drag or keyboard extension ended), in viewport
- * coordinates. A collapsed copy of the range reports the caret; when the caret
- * rect is empty, the end element's rect is the fallback.
+ * The selection's focus (where the drag or keyboard extension ended), in
+ * viewport coordinates. A range's end is always its document-order end, so a
+ * backward drag needs the selection's own focus node; a collapsed copy there
+ * reports the caret. When the caret rect is empty, the focus element's rect is
+ * the fallback.
  */
-function readFocusPoint(range: Range): SelectionFocus | null {
-  const focusRange = range.cloneRange();
-  focusRange.collapse(false);
+function readFocusPoint(
+  selection: Selection,
+  range: Range,
+): SelectionFocus | null {
+  const focusNode = selection.focusNode ?? range.endContainer;
+  const focusOffset = selection.focusNode
+    ? selection.focusOffset
+    : range.endOffset;
+  const focusRange = document.createRange();
+  try {
+    focusRange.setStart(focusNode, focusOffset);
+  } catch {
+    return null;
+  }
+  focusRange.collapse(true);
   const caret = focusRange.getBoundingClientRect();
   if (caret.height > 0) {
     return { left: caret.left, top: caret.top + caret.height / 2 };
   }
-  const node = range.endContainer;
-  const element = node instanceof Element ? node : node.parentElement;
+  const element =
+    focusNode instanceof Element ? focusNode : focusNode.parentElement;
   const rect = element?.getBoundingClientRect() ?? null;
   if (rect && rect.height > 0) {
     return { left: rect.left, top: rect.top + rect.height / 2 };
@@ -92,7 +106,7 @@ export function readSelection(
     (rect) => rect.width > 1 && rect.height > 1,
   );
   const firstRect = rangeRects[0];
-  const focus = readFocusPoint(range);
+  const focus = readFocusPoint(selection, range);
 
   const scrollerRect = scroller?.getBoundingClientRect() ?? null;
   const endClientRect = selectionEndRect(
