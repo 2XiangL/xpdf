@@ -5,7 +5,7 @@ const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 
 const { app, BrowserWindow, dialog, ipcMain, net, protocol, safeStorage } = require('electron');
-const { startProviderStream } = require('./provider-stream.cjs');
+const { runProviderStream } = require('./provider-stream.cjs');
 
 if (process.env.XPDF_USER_DATA) {
   app.setPath('userData', path.resolve(process.env.XPDF_USER_DATA));
@@ -364,13 +364,13 @@ function registerIpc() {
           return;
         }
         if (controller.signal.aborted) return;
-        await startProviderStream({
+        await runProviderStream({
           url,
           headers: authHeaders,
           body: body ?? '',
           signal: controller.signal,
           emit,
-        }).completion;
+        });
       } finally {
         activeRequests.delete(requestId);
       }

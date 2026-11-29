@@ -9,16 +9,23 @@
  * arrive as error events, and cancellation ends the exchange with a single
  * done event (the renderer has already abandoned the request).
  *
- * `startProviderStream` returns a completion handle immediately; the request
- * starts without waiting for the provider response, which is what makes
- * desktop streaming incremental instead of one buffered burst.
+ * `runProviderStream` is fire-and-forget: callers start it without awaiting
+ * the provider response, which is what makes desktop streaming incremental
+ * instead of one buffered burst.
  */
 
 function describeError(error) {
   return error instanceof Error ? error.message : String(error);
 }
 
-async function runProviderStream({ fetchImpl, url, headers, body, signal, emit }) {
+async function runProviderStream({
+  fetchImpl = fetch,
+  url,
+  headers,
+  body,
+  signal,
+  emit,
+}) {
   if (signal?.aborted) {
     emit({ type: 'done' });
     return;
@@ -67,11 +74,4 @@ async function runProviderStream({ fetchImpl, url, headers, body, signal, emit }
   }
 }
 
-function startProviderStream(options) {
-  const fetchImpl = options.fetchImpl ?? fetch;
-  return {
-    completion: runProviderStream({ ...options, fetchImpl }),
-  };
-}
-
-module.exports = { startProviderStream, runProviderStream };
+module.exports = { runProviderStream };

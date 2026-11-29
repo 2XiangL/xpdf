@@ -41,6 +41,8 @@
 //                        opens the floating translation window.
 //  14 translate-shortcut-consumes   Ctrl+Shift+E consumes the selection from
 //                        the keyboard and opens the same window.
+//  15 backward-drag-action  dragging upward puts the action at the focus (the
+//                        upper line where the drag finished), not the anchor.
 //
 // Env: XPDF_URL (only this page instead of both samples), XPDF_READY,
 //      XPDF_CDP_PORT (default 9415), XPDF_STEP (px per mouse move, default 10),
@@ -50,7 +52,12 @@
 import { rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { Cdp, launchChrome } from './cdp-client.mjs';
+import {
+  Cdp,
+  createRecorder,
+  launchChrome,
+  waitForGone,
+} from './cdp-client.mjs';
 
 const DOCUMENTS = process.env.XPDF_URL
   ? [{ name: 'custom', url: process.env.XPDF_URL }]
@@ -107,7 +114,7 @@ const MEASURE = `(() => {
 const SELECTION = `(() => {
   const sel = window.getSelection();
   if (!sel || sel.rangeCount === 0 || sel.isCollapsed) {
-    return { len: 0, rects: 0, text: '', collapsed: true, startPage: null, endPage: null, first: null, last: null };
+    return { len: 0, rects: 0, text: '', collapsed: true, startPage: null, endPage: null, first: null, last: null, focus: null };
   }
   const text = sel.toString().replace(/\\s+/g, ' ').trim();
   const range = sel.getRangeAt(0);
@@ -118,6 +125,14 @@ const SELECTION = `(() => {
     while (element && element.dataset?.pageIndex === undefined) element = element.parentElement;
     return element ? Number(element.dataset.pageIndex) : null;
   };
+  const focusRange = document.createRange();
+  if (!sel.focusNode) return null;
+  focusRange.setStart(sel.focusNode, sel.focusOffset);
+  focusRange.collapse(true);
+  const caret = focusRange.getBoundingClientRect();
+  const focus = caret.height > 0
+    ? { left: caret.left, top: caret.top, bottom: caret.bottom }
+    : null;
   return {
     len: text.length,
     rects: rects.length,
@@ -127,6 +142,7 @@ const SELECTION = `(() => {
     endPage: pageOf(range.endContainer),
     first: plain[0] ?? null,
     last: plain[plain.length - 1] ?? null,
+    focus,
   };
 })()`;
 
@@ -195,31 +211,11 @@ const SCROLL_TO_BOUNDARY = `(() => {
   return Math.round(scroller.scrollTop);
 })()`;
 
-const results = [];
+const recorder = createRecorder();
 let documentName = '';
-
-function record(name, pass, detail) {
-  const label = documentName ? `${documentName}: ${name}` : name;
-  results.push({ name: label, pass, detail });
-  console.log(`${pass ? 'PASS' : 'FAIL'}  ${label} — ${detail}`);
-}
-
-function skip(name, detail) {
-  console.log(`SKIP  ${documentName ? `${documentName}: ` : ''}${name} — ${detail}`);
-}
 
 function near(actual, expected, tolerance = 2) {
   return Math.abs(actual - expected) <= tolerance;
-}
-
-async function waitForGone(cdp, selector, timeoutMs = 6000) {
-  const startedAt = Date.now();
-  const expression = `Boolean(document.querySelector(${JSON.stringify(selector)}))`;
-  while (Date.now() - startedAt < timeoutMs) {
-    if (!(await cdp.evaluate(expression))) return true;
-    await sleep(80);
-  }
-  return false;
 }
 
 async function waitForAction(cdp, timeoutMs = 8000) {
@@ -294,7 +290,7 @@ async function checkActionAtEnd(cdp, name, { requireMultiLine = true } = {}) {
     action = null;
   }
   if (!action) {
-    record(name, false, `no action after selecting ${snap.len} chars (${snap.rects} rects)`);
+    recorder.record(name, false, `no action after selecting ${snap.len} chars (${snap.rects} rects)`);
     return false;
   }
   const end = snap.last;
@@ -320,7 +316,7 @@ async function checkActionAtEnd(cdp, name, { requireMultiLine = true } = {}) {
   const viewport = scroller
     ? `${Math.round(scroller.right - scroller.left)}x${Math.round(scroller.bottom - scroller.top)}`
     : 'none';
-  record(
+  recorder.record(
     name,
     ok,
     `selection ${snap.len} chars over ${snap.rects} rects; action side=${action.side} top=${Math.round(action.top)} (end bottom ${end ? Math.round(end.bottom) : '?'} + ${ACTION_GAP}); right=${Math.round(action.right)} vs end right ${end ? Math.round(end.right) : '?'}; reader viewport ${viewport}` +
@@ -333,7 +329,7 @@ async function scenarioActionAtEnd(cdp) {
   await resetReader(cdp);
   const dragged = await dragAcrossLines(cdp, { offset: 1, span: 2 });
   if (!dragged) {
-    record('action-at-selection-end', false, 'no measurable lines to drag over');
+    recorder.record('action-at-selection-end', false, 'no measurable lines to drag over');
     return false;
   }
   return checkActionAtEnd(cdp, 'action-at-selection-end');
@@ -343,7 +339,7 @@ async function scenarioActionThroughScroll(cdp) {
   const before = await cdp.evaluate(SELECTION);
   const actionBefore = await cdp.evaluate(ACTION);
   if (before.collapsed || !actionBefore) {
-    record('action-through-scroll', false, 'no live selection/action from the previous scenario');
+    recorder.record('action-through-scroll', false, 'no live selection/action from the previous scenario');
     return false;
   }
   const scroller = actionBefore.scroller;
@@ -366,7 +362,7 @@ async function scenarioActionThroughScroll(cdp) {
   const snap = await cdp.evaluate(SELECTION);
   const action = await cdp.evaluate(ACTION);
   if (!action) {
-    record('action-through-scroll', false, 'Escape-like dismissal: the action disappeared while scrolling');
+    recorder.record('action-through-scroll', false, 'Escape-like dismissal: the action disappeared while scrolling');
     return false;
   }
   const after = action.scroller;
@@ -380,7 +376,7 @@ async function scenarioActionThroughScroll(cdp) {
   const moved = action.top <= actionBefore.top + 1;
   const clamped = clampedToTop ? near(action.top, after.top + ACTION_MARGIN) : inside;
   const ok = action.count === 1 && highlightSurvives && inside && moved && clamped;
-  record(
+  recorder.record(
     'action-through-scroll',
     ok,
     `scrolled ${Math.round(after.scrollTop)} px; highlight ${highlightSurvives ? `kept (${snap.len} chars)` : 'lost'}; action ${clampedToTop ? `re-clamped to the top edge at ${Math.round(action.top)} px` : `followed to ${Math.round(action.top)} px`} (was ${Math.round(actionBefore.top)} px)` +
@@ -396,7 +392,7 @@ async function scenarioEscapeClears(cdp) {
   await sleep(120);
   const snap = await cdp.evaluate(SELECTION);
   const ok = gone && snap.collapsed;
-  record(
+  recorder.record(
     'escape-clears',
     ok,
     `selection ${snap.collapsed ? 'cleared' : `still ${snap.len} chars`}; action ${gone ? 'removed' : 'still present'}` +
@@ -410,7 +406,7 @@ async function scenarioActionHidesDuringDrag(cdp) {
   await resetReader(cdp);
   const first = await dragAcrossLines(cdp, { offset: 1, span: 1 });
   if (!first) {
-    record('action-hides-during-drag', false, 'no measurable lines for the first selection');
+    recorder.record('action-hides-during-drag', false, 'no measurable lines for the first selection');
     return false;
   }
   let before = null;
@@ -429,7 +425,7 @@ async function scenarioActionHidesDuringDrag(cdp) {
       entry.text.length > 20,
   );
   if (!before || !line) {
-    record(
+    recorder.record(
       'action-hides-during-drag',
       false,
       before ? 'no line below the action to start a new drag on' : 'no action before the drag',
@@ -453,7 +449,7 @@ async function scenarioActionHidesDuringDrag(cdp) {
     after = null;
   }
   const ok = during === null && Boolean(after);
-  record(
+  recorder.record(
     'action-hides-during-drag',
     ok,
     `action before the drag=${Boolean(before)}; during the drag ${during === null ? 'hidden' : 'still visible'}; after release ${after ? 'shown again at the new selection end' : 'missing'}`,
@@ -470,7 +466,7 @@ async function scenarioDoubleClickAction(cdp) {
     (entry) => entry.top > top + 60 && entry.bottom < bottom - 140 && entry.text.length > 24,
   );
   if (!line) {
-    record('action-after-double-click', false, 'no measurable line to double-click');
+    recorder.record('action-after-double-click', false, 'no measurable line to double-click');
     return false;
   }
   const x = Math.round(line.left + Math.max(18, Math.min(90, (line.right - line.left) * 0.3)));
@@ -493,7 +489,7 @@ async function scenarioKeyboardSelection(cdp) {
     (entry) => entry.top > top + 60 && entry.bottom < bottom - 140 && entry.text.length > 24,
   );
   if (!line) {
-    record('action-after-keyboard-selection', false, 'no measurable line to extend a selection on');
+    recorder.record('action-after-keyboard-selection', false, 'no measurable line to extend a selection on');
     return false;
   }
   // Headless Chrome does not apply the synthetic Shift+Arrow default action to
@@ -523,7 +519,7 @@ async function scenarioKeyboardSelection(cdp) {
   }
   await sleep(250);
   if (!started) {
-    record('action-after-keyboard-selection', false, 'could not place a caret in the text layer');
+    recorder.record('action-after-keyboard-selection', false, 'could not place a caret in the text layer');
     return false;
   }
   return checkActionAtEnd(cdp, 'action-after-keyboard-selection', { requireMultiLine: false });
@@ -533,7 +529,7 @@ async function scenarioTranslateShortcut(cdp) {
   await resetReader(cdp);
   const dragged = await dragAcrossLines(cdp, { offset: 1, span: 1 });
   if (!dragged) {
-    record('translate-shortcut-consumes', false, 'no measurable lines to select');
+    recorder.record('translate-shortcut-consumes', false, 'no measurable lines to select');
     return false;
   }
   try {
@@ -546,12 +542,12 @@ async function scenarioTranslateShortcut(cdp) {
   let card = null;
   try {
     await cdp.waitFor(
-      "Boolean(document.querySelector('[data-testid=\"translation-card\"]'))",
+      "Boolean(document.querySelector('[data-testid=\"translation-window\"]'))",
       8000,
       'translation window',
     );
     card = await cdp.evaluate(
-      "(() => { const card = document.querySelector('[data-testid=\"translation-card\"]'); return card ? { status: card.dataset.cardStatus ?? null } : null; })()",
+      "(() => { const card = document.querySelector('[data-testid=\"translation-window\"]'); return card ? { status: card.dataset.windowStatus ?? null } : null; })()",
     );
   } catch {
     card = null;
@@ -560,7 +556,7 @@ async function scenarioTranslateShortcut(cdp) {
   const snap = await cdp.evaluate(SELECTION);
   const action = await cdp.evaluate(ACTION);
   const ok = !snapBefore.collapsed && Boolean(card) && snap.collapsed && action === null;
-  record(
+  recorder.record(
     'translate-shortcut-consumes',
     ok,
     `selection ${snapBefore.len} chars before; translation window ${card ? `opened (${card.status})` : 'missing'}; selection ${snap.collapsed ? 'consumed' : 'still present'}; action ${action === null ? 'removed' : 'still present'}`,
@@ -572,7 +568,7 @@ async function scenarioZoomClears(cdp) {
   await resetReader(cdp);
   const dragged = await dragAcrossLines(cdp, { offset: 1, span: 1 });
   if (!dragged) {
-    record('zoom-clears', false, 'no measurable lines to select before zooming');
+    recorder.record('zoom-clears', false, 'no measurable lines to select before zooming');
     return false;
   }
   let action = null;
@@ -582,7 +578,7 @@ async function scenarioZoomClears(cdp) {
     action = null;
   }
   if (!action) {
-    record('zoom-clears', false, 'no action appeared before zooming');
+    recorder.record('zoom-clears', false, 'no action appeared before zooming');
     return false;
   }
   const layersBefore = await cdp.evaluate(LAYERS);
@@ -597,7 +593,7 @@ async function scenarioZoomClears(cdp) {
     return true;
   })()`);
   if (!clicked) {
-    record('zoom-clears', false, 'zoom-in control not found');
+    recorder.record('zoom-clears', false, 'zoom-in control not found');
     return false;
   }
   let zoomed = true;
@@ -623,7 +619,7 @@ async function scenarioZoomClears(cdp) {
     pageAfter.spans <= Math.ceil(pageBefore.spans * 1.2) + 4 &&
     pageAfter.sentinels === 1;
   const ok = zoomed && actionGone && snap.collapsed && clean;
-  record(
+  recorder.record(
     'zoom-clears',
     ok,
     `zoom ${zoomed ? 'applied' : 'not applied'}; selection ${snap.collapsed ? 'cleared' : 'still present'}; action ${actionGone ? 'removed' : 'still present'}; page-1 text layer spans ${pageBefore ? pageBefore.spans : '?'} -> ${pageAfter ? pageAfter.spans : '?'} (chars ${pageBefore ? pageBefore.chars : '?'} -> ${pageAfter ? pageAfter.chars : '?'}), sentinels ${pageAfter ? pageAfter.sentinels : '?'}${clean ? '' : ' (duplicated text layer?)'}`,
@@ -634,7 +630,7 @@ async function scenarioZoomClears(cdp) {
 async function scenarioActionAfterZoom(cdp) {
   const dragged = await dragAcrossLines(cdp, { offset: 1, span: 2 });
   if (!dragged) {
-    record('action-after-zoom', false, 'no measurable lines to select after the rebuild');
+    recorder.record('action-after-zoom', false, 'no measurable lines to select after the rebuild');
     return false;
   }
   return checkActionAtEnd(cdp, 'action-after-zoom');
@@ -643,7 +639,7 @@ async function scenarioActionAfterZoom(cdp) {
 async function scenarioTranslateConsumes(cdp) {
   const action = await cdp.evaluate(ACTION);
   if (!action) {
-    record('translate-consumes', false, 'no action to press');
+    recorder.record('translate-consumes', false, 'no action to press');
     return false;
   }
   const pressed = await cdp.evaluate(`(() => {
@@ -655,12 +651,12 @@ async function scenarioTranslateConsumes(cdp) {
   let card = null;
   try {
     await cdp.waitFor(
-      "Boolean(document.querySelector('[data-testid=\"translation-card\"]'))",
+      "Boolean(document.querySelector('[data-testid=\"translation-window\"]'))",
       8000,
       'translation window',
     );
     card = await cdp.evaluate(
-      "(() => { const card = document.querySelector('[data-testid=\"translation-card\"]'); return card ? { status: card.dataset.cardStatus ?? null } : null; })()",
+      "(() => { const card = document.querySelector('[data-testid=\"translation-window\"]'); return card ? { status: card.dataset.windowStatus ?? null } : null; })()",
     );
   } catch {
     card = null;
@@ -669,7 +665,7 @@ async function scenarioTranslateConsumes(cdp) {
   const snap = await cdp.evaluate(SELECTION);
   const actionAfter = await cdp.evaluate(ACTION);
   const ok = pressed && snap.collapsed && actionAfter === null && Boolean(card);
-  record(
+  recorder.record(
     'translate-consumes',
     ok,
     `action pressed=${pressed}; selection ${snap.collapsed ? 'consumed' : `still ${snap.len} chars`}; action ${actionAfter === null ? 'removed' : 'still present'}; translation window ${card ? `opened (${card.status})` : 'missing'}`,
@@ -677,8 +673,92 @@ async function scenarioTranslateConsumes(cdp) {
   return ok;
 }
 
+/**
+ * A backward drag finishes on an upper line, so the range's focus is above its
+ * last rect in document order. The action must appear at the focus line — where
+ * the drag ended — not at the anchor line where it started.
+ */
+async function scenarioBackwardDragAction(cdp) {
+  // A translation window from the previous scenarios could cover the lines.
+  await cdp.evaluate("document.querySelector('[data-testid=translation-close]')?.click()");
+  await sleep(200);
+  await resetReader(cdp);
+  const measured = await cdp.evaluate(MEASURE);
+  if (!measured) {
+    recorder.record('backward-drag-action', false, 'no text layer to measure');
+    return false;
+  }
+  const top = Math.max(measured.page.top, 0);
+  const bottom = Math.min(measured.page.bottom, measured.viewport.height);
+  const visible = measured.lines.filter(
+    (line) => line.top > top + 50 && line.bottom < bottom - 120 && line.text.length > 12,
+  );
+  if (visible.length < 5) {
+    recorder.record('backward-drag-action', false, 'not enough visible lines');
+    return false;
+  }
+  const fromLine = visible[Math.min(4, visible.length - 1)];
+  const fromIndex = visible.indexOf(fromLine);
+  const toLine = visible[Math.max(0, fromIndex - 3)];
+  const startX = Math.round(fromLine.left + (fromLine.right - fromLine.left) * 0.75);
+  const startY = Math.round((fromLine.top + fromLine.bottom) / 2);
+  const endX = Math.round(toLine.left + 20);
+  const endY = Math.round((toLine.top + toLine.bottom) / 2);
+  await cdp.hover(startX, startY);
+  await cdp.press(startX, startY);
+  await sleep(60);
+  const steps = 14;
+  for (let index = 1; index <= steps; index += 1) {
+    await cdp.move(
+      Math.round(startX + ((endX - startX) * index) / steps),
+      Math.round(startY + ((endY - startY) * index) / steps),
+    );
+    await sleep(25);
+  }
+  await cdp.release(endX, endY);
+  await sleep(220);
+  let action = null;
+  try {
+    action = await waitForAction(cdp);
+  } catch {
+    action = null;
+  }
+  const snap = await cdp.evaluate(SELECTION);
+  const focusLine = snap.focus;
+  const anchorLine = snap.last;
+  if (!action || !focusLine) {
+    recorder.record(
+      'backward-drag-action',
+      false,
+      action ? 'the range reported no focus caret' : 'no action after the backward drag',
+    );
+    return false;
+  }
+  const belowFocus =
+    action.side === 'below' && near(action.top, focusLine.bottom + ACTION_GAP, 3);
+  const aboveFocus =
+    action.side === 'above' && near(action.bottom, focusLine.top - ACTION_GAP, 3);
+  const atAnchor = anchorLine
+    ? near(action.top, anchorLine.bottom + ACTION_GAP, 3)
+    : false;
+  const ok =
+    !snap.collapsed &&
+    snap.len > 0 &&
+    action.count === 1 &&
+    (belowFocus || aboveFocus) &&
+    !atAnchor;
+  recorder.record(
+    'backward-drag-action',
+    ok,
+    `dragged upward ${snap.len} chars over ${snap.rects} rects; focus line bottom ${Math.round(focusLine.bottom)}, anchor line bottom ${Math.round(anchorLine ? anchorLine.bottom : NaN)}; action side=${action.side} top=${Math.round(action.top)} (expected ${Math.round(focusLine.bottom + ACTION_GAP)} below the focus)` +
+      `${ok ? '' : (atAnchor ? ' (positioned at the anchor instead of the focus)' : ' (not at the focus line)')}`,
+  );
+  return ok;
+}
+
 async function runDocument(cdp, { name, url }) {
   documentName = name;
+  recorder.setPrefix(name);
   console.log(`\n=== ${name}: ${url}`);
   await cdp.navigate(url);
   await cdp.waitFor(READY, 60000, `${name} page ready`);
@@ -722,7 +802,7 @@ async function runDocument(cdp, { name, url }) {
     }
     await cdp.release(Math.round(target.left), y);
     await sleep(60);
-    record(
+    recorder.record(
       'line-end-and-back',
       jumpedAt === null,
       jumpedAt === null
@@ -777,7 +857,7 @@ async function runDocument(cdp, { name, url }) {
       .slice(fromIndex, toIndex + 1)
       .reduce((sum, line) => sum + line.text.length, 0);
     const overshot = snap.len > expected * 1.6 + 60 || snap.len < expected * 0.6;
-    record(
+    recorder.record(
       'drag-into-margin',
       reached && !escaped && !overshot,
       `from ${JSON.stringify(fromLine.text.slice(0, 22))} to ${JSON.stringify(toLine.text.slice(0, 22))}: ${snap.len} chars (expected ~${expected}), pages ${snap.startPage}->${snap.endPage}, ends ${JSON.stringify(snap.text.slice(-28))}${reached ? '' : ' (did not reach target line)'}${escaped ? ' (escaped page 1)' : ''}${overshot ? ' (selected far beyond the drag)' : ''}`,
@@ -800,13 +880,13 @@ async function runDocument(cdp, { name, url }) {
     const beforeClick = await cdp.evaluate(SELECTION);
     const blank = await cdp.evaluate(BLANK_POINT);
     if (!blank) {
-      record('blank-click-clears', false, 'no blank point found');
+      recorder.record('blank-click-clears', false, 'no blank point found');
     } else {
       await cdp.click(blank.x, blank.y);
       await sleep(150);
       const afterClick = await cdp.evaluate(SELECTION);
       const actionGone = await waitForGone(cdp, '[data-testid="selection-action"]', 3000);
-      record(
+      recorder.record(
         'blank-click-clears',
         afterClick.collapsed && actionGone,
         afterClick.collapsed
@@ -820,7 +900,7 @@ async function runDocument(cdp, { name, url }) {
   {
     const scrolled = await cdp.evaluate(SCROLL_TO_BOUNDARY);
     if (scrolled === null) {
-      skip('drag-to-next-page', 'single-page document or no page 2');
+      recorder.skip('drag-to-next-page', 'single-page document or no page 2');
     } else {
       await cdp.waitFor(
         "document.querySelectorAll('[data-page-index=\"1\"] .textLayer span').length > 0",
@@ -854,7 +934,7 @@ async function runDocument(cdp, { name, url }) {
         (line) => line.top > 40 && isBodyLine(line),
       );
       if (!fromLine || !toLine) {
-        skip('drag-to-next-page', 'page boundary not measurable');
+        recorder.skip('drag-to-next-page', 'page boundary not measurable');
       } else {
         const fromY = Math.round((fromLine.top + fromLine.bottom) / 2);
         const toY = Math.round((toLine.top + toLine.bottom) / 2);
@@ -878,7 +958,7 @@ async function runDocument(cdp, { name, url }) {
         await cdp.release(endX, toY);
         await sleep(60);
         const spansPages = snap.startPage === 0 && snap.endPage === 1;
-        record(
+        recorder.record(
           'drag-to-next-page',
           spansPages && snap.len > 20,
           `pages ${snap.startPage}->${snap.endPage}, ${snap.len} chars over ${snap.rects} rects, ends ${JSON.stringify(snap.text.slice(-24))}`,
@@ -898,7 +978,9 @@ async function runDocument(cdp, { name, url }) {
   await scenarioKeyboardSelection(cdp);
   await scenarioTranslateConsumes(cdp);
   await scenarioTranslateShortcut(cdp);
+  await scenarioBackwardDragAction(cdp);
   documentName = '';
+  recorder.setPrefix('');
 }
 
 async function main() {
@@ -914,7 +996,7 @@ async function main() {
       try {
         await runDocument(cdp, document_);
       } catch (error) {
-        record('document-run', false, error.message);
+        recorder.record('document-run', false, error.message);
       }
     }
   } finally {
@@ -923,8 +1005,8 @@ async function main() {
     await sleep(300);
   }
 
-  const failed = results.filter((entry) => !entry.pass);
-  console.log(`\n${results.length - failed.length}/${results.length} scenarios passed`);
+  const failed = recorder.results.filter((entry) => !entry.pass);
+  console.log(`\n${recorder.results.length - failed.length}/${recorder.results.length} scenarios passed`);
   if (cdp && cdp.consoleLines.length > 0) {
     const exceptions = cdp.consoleLines.filter((line) => line.startsWith('[exception]'));
     if (exceptions.length > 0) {

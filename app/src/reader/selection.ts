@@ -1,24 +1,57 @@
 import { getPageLines } from '@/pdf/pageTextRegistry';
 import { paragraphAt } from '@/pdf/text';
-import { selectionEndRect, type SelectionRect } from './selectionPlacement';
+import {
+  selectionEndRect,
+  type SelectionFocus,
+  type SelectionRect,
+} from './selectionPlacement';
 
 export interface PendingSelection {
   text: string;
   pageIndex: number;
   spansPages: boolean;
   paragraph: string | null;
-  anchor: {
-    left: number;
-    top: number;
-    width: number;
-    height: number;
-  } | null;
   /**
-   * The last selected line in reader scroll coordinates, for placing the
-   * Translate action at the selection's end. Null when the ranges had no
+   * The range's focus line in reader scroll coordinates, for placing the
+   * Translate action at the selection's end. Null when the range had no
    * drawable line (or the reader scroller is unavailable).
    */
   endRect: SelectionRect | null;
+}
+
+/**
+ * The selection's focus (where the drag or keyboard extension ended), in
+ * viewport coordinates. A range's end is always its document-order end, so a
+ * backward drag needs the selection's own focus node; a collapsed copy there
+ * reports the caret. When the caret rect is empty, the focus element's rect is
+ * the fallback.
+ */
+function readFocusPoint(
+  selection: Selection,
+  range: Range,
+): SelectionFocus | null {
+  const focusNode = selection.focusNode ?? range.endContainer;
+  const focusOffset = selection.focusNode
+    ? selection.focusOffset
+    : range.endOffset;
+  const focusRange = document.createRange();
+  try {
+    focusRange.setStart(focusNode, focusOffset);
+  } catch {
+    return null;
+  }
+  focusRange.collapse(true);
+  const caret = focusRange.getBoundingClientRect();
+  if (caret.height > 0) {
+    return { left: caret.left, top: caret.top + caret.height / 2 };
+  }
+  const element =
+    focusNode instanceof Element ? focusNode : focusNode.parentElement;
+  const rect = element?.getBoundingClientRect() ?? null;
+  if (rect && rect.height > 0) {
+    return { left: rect.left, top: rect.top + rect.height / 2 };
+  }
+  return null;
 }
 
 function closestPage(node: Node | null, content: HTMLElement): HTMLElement | null {
@@ -68,29 +101,12 @@ export function readSelection(
   const startIndex = Number(startPage.dataset.pageIndex ?? '0');
   const spansPages = startPage !== endPage;
 
-  const contentRect = content.getBoundingClientRect();
   const pageRect = startPage.getBoundingClientRect();
   const rangeRects = Array.from(range.getClientRects()).filter(
     (rect) => rect.width > 1 && rect.height > 1,
   );
   const firstRect = rangeRects[0];
-
-  let anchor: PendingSelection['anchor'] = null;
-  if (firstRect) {
-    anchor = {
-      left: Math.max(0, firstRect.left - contentRect.left),
-      top: Math.max(0, firstRect.top - contentRect.top),
-      width: Math.max(120, firstRect.width),
-      height: firstRect.height,
-    };
-  } else if (pageRect) {
-    anchor = {
-      left: Math.max(0, pageRect.left - contentRect.left),
-      top: Math.max(0, pageRect.top - contentRect.top),
-      width: Math.min(pageRect.width, 280),
-      height: 20,
-    };
-  }
+  const focus = readFocusPoint(selection, range);
 
   const scrollerRect = scroller?.getBoundingClientRect() ?? null;
   const endClientRect = selectionEndRect(
@@ -100,6 +116,7 @@ export function readSelection(
       right: rect.right,
       bottom: rect.bottom,
     })),
+    focus,
   );
   const endRect =
     endClientRect && scroller && scrollerRect
@@ -115,7 +132,7 @@ export function readSelection(
     }
   }
 
-  return { text, pageIndex: startIndex, spansPages, paragraph, anchor, endRect };
+  return { text, pageIndex: startIndex, spansPages, paragraph, endRect };
 }
 
 export function clearDomSelection(): void {

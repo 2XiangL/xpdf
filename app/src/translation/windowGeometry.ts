@@ -52,7 +52,24 @@ export const PINNED_WINDOW_INSET = 16;
 /** A transient window's content may grow to roughly half the app window. */
 export const TRANSIENT_WINDOW_MAX_HEIGHT_RATIO = 0.5;
 
-function clamp(value: number, min: number, max: number): number {
+/**
+ * The tallest an auto-sized transient window may grow. Content grows the
+ * window, but never past the app window's bottom margin, so the footer and the
+ * resize handle stay on screen even when the window sits low in the viewport.
+ */
+export function autoWindowMaxHeight(
+  rect: Pick<WindowRect, 'y'>,
+  viewport: WindowSize,
+): number {
+  const available = Math.max(0, viewport.height - rect.y - WINDOW_MARGIN);
+  const preferred = Math.round(
+    viewport.height * TRANSIENT_WINDOW_MAX_HEIGHT_RATIO,
+  );
+  return Math.min(preferred, available);
+}
+
+/** Clamps a number into an inclusive range. */
+export function clamp(value: number, min: number, max: number): number {
   return Math.min(Math.max(value, min), max);
 }
 
@@ -107,17 +124,7 @@ export function resolveTransientWindowRect(
       Math.round(viewport.height * TRANSIENT_WINDOW_MAX_HEIGHT_RATIO),
     ),
   );
-  if (!anchor) {
-    return clampWindowRect(
-      {
-        x: viewport.width - width - PINNED_WINDOW_INSET,
-        y: PINNED_WINDOW_TOP,
-        width,
-        height,
-      },
-      viewport,
-    );
-  }
+  if (!anchor) return rightPanelRect(viewport, width, height);
   const below = anchor.top + anchor.height + WINDOW_GAP;
   const above = anchor.top - WINDOW_GAP - height;
   const y = below + height <= viewport.height - WINDOW_MARGIN ? below : above;
@@ -125,6 +132,23 @@ export function resolveTransientWindowRect(
     {
       x: anchor.left + anchor.width - width,
       y,
+      width,
+      height,
+    },
+    viewport,
+  );
+}
+
+/** A compact panel docked to the right edge of the app window. */
+function rightPanelRect(
+  viewport: WindowSize,
+  width: number,
+  height: number,
+): WindowRect {
+  return clampWindowRect(
+    {
+      x: viewport.width - width - PINNED_WINDOW_INSET,
+      y: PINNED_WINDOW_TOP,
       width,
       height,
     },
@@ -140,13 +164,5 @@ export function defaultPinnedWindowRect(viewport: WindowSize): WindowRect {
     MIN_WINDOW_HEIGHT,
     viewport.height,
   );
-  return clampWindowRect(
-    {
-      x: viewport.width - width - PINNED_WINDOW_INSET,
-      y: PINNED_WINDOW_TOP,
-      width,
-      height,
-    },
-    viewport,
-  );
+  return rightPanelRect(viewport, width, height);
 }

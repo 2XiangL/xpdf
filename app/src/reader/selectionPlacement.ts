@@ -9,9 +9,10 @@
  * above when there is no room below, and clamps it on both axes so an end that
  * scrolls out of view leaves the action findable at the nearest viewport edge.
  *
- * No DOM access here: the browser mechanics live in `ReaderView` and are
- * exercised by `tools/selection-check.mjs`.
+ * No DOM access here: the browser mechanics live in `useSelectionAction` and
+ * are exercised by `tools/selection-check.mjs`.
  */
+import { clamp } from '@/translation/windowGeometry';
 
 /** Vertical gap between the end line and the action, in CSS pixels. */
 export const SELECTION_ACTION_GAP = 8;
@@ -38,6 +39,12 @@ export interface SelectionActionInput {
   action: { width: number; height: number };
 }
 
+/** The caret position at the range's focus, in viewport coordinates. */
+export interface SelectionFocus {
+  left: number;
+  top: number;
+}
+
 export interface SelectionActionPlacement {
   /** Viewport-relative position of the action's top-left corner. */
   left: number;
@@ -50,23 +57,39 @@ function isDrawable(rect: SelectionRect): boolean {
   return rect.right - rect.left > 1 && rect.bottom - rect.top > 1;
 }
 
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(Math.max(value, min), max);
-}
-
 /**
- * The rect of the last selected line: the range's client rects arrive in
- * document order, so the final drawable one is the line the selection ends on.
- * Collapsed fragments (a caret at the start of the next line) are skipped.
+ * The rect of the range's focus line — the line the reader finished dragging
+ * on. The client rects arrive in document order, which is the anchor order, so
+ * a backward drag would point at the wrong end if the last rect were used. The
+ * focus position picks the line; without one (a range that reports no caret)
+ * the final drawable rect is the fallback.
  */
 export function selectionEndRect(
   rects: readonly SelectionRect[],
+  focus: SelectionFocus | null,
 ): SelectionRect | null {
-  for (let index = rects.length - 1; index >= 0; index -= 1) {
-    const rect = rects[index];
-    if (rect && isDrawable(rect)) return rect;
+  const drawable = rects.filter(isDrawable);
+  const fallback = drawable[drawable.length - 1] ?? null;
+  if (!focus) return fallback;
+  const containing = drawable.find(
+    (rect) =>
+      focus.top >= rect.top - 1 &&
+      focus.top <= rect.bottom + 1 &&
+      focus.left >= rect.left - 1 &&
+      focus.left <= rect.right + 1,
+  );
+  if (containing) return containing;
+  // A caret between lines: the nearest line is the one it belongs to.
+  let nearest: SelectionRect | null = null;
+  let nearestDistance = Number.POSITIVE_INFINITY;
+  for (const rect of drawable) {
+    const distance = Math.abs((rect.top + rect.bottom) / 2 - focus.top);
+    if (distance < nearestDistance) {
+      nearest = rect;
+      nearestDistance = distance;
+    }
   }
-  return null;
+  return nearest ?? fallback;
 }
 
 export function resolveSelectionActionPlacement(

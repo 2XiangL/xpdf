@@ -35,8 +35,8 @@ interface ProviderStreamOptions {
 }
 
 const require = createRequire(import.meta.url);
-const { startProviderStream } = require('../electron/provider-stream.cjs') as {
-  startProviderStream: (options: ProviderStreamOptions) => { completion: Promise<void> };
+const { runProviderStream } = require('../electron/provider-stream.cjs') as {
+  runProviderStream: (options: ProviderStreamOptions) => Promise<void>;
 };
 
 const encoder = new TextEncoder();
@@ -99,7 +99,7 @@ function start(
   emits: StreamEvent[],
   signal = new AbortController().signal,
 ) {
-  return startProviderStream({
+  return runProviderStream({
     fetchImpl,
     url: 'http://127.0.0.1:8790/v1/chat/completions',
     headers: { authorization: 'Bearer test' },
@@ -114,16 +114,16 @@ describe('provider stream loop', () => {
     const fetchImpl = vi.fn(() => response.promise);
     const emits: StreamEvent[] = [];
 
-    const handle = start(fetchImpl, emits);
+    const completion = start(fetchImpl, emits);
 
-    // The call returned a completion handle instead of the response; the
-    // provider has not answered yet and nothing has been emitted.
+    // The call returns without waiting for the response; the provider has not
+    // answered yet and nothing has been emitted.
     expect(fetchImpl).toHaveBeenCalledTimes(1);
-    expect(typeof handle.completion.then).toBe('function');
+    expect(typeof completion.then).toBe('function');
     expect(emits).toEqual([]);
 
     let completed = false;
-    void handle.completion.then(() => {
+    void completion.then(() => {
       completed = true;
     });
     await flush();
@@ -135,7 +135,7 @@ describe('provider stream loop', () => {
       body: null,
       text: async () => 'provider exploded',
     });
-    await handle.completion;
+    await completion;
     expect(emits).toEqual([
       { type: 'error', status: 500, body: 'provider exploded' },
     ]);
@@ -147,7 +147,7 @@ describe('provider stream loop', () => {
     const emits: StreamEvent[] = [];
     const body = controllableBody();
 
-    const handle = start(fetchImpl, emits);
+    const completion = start(fetchImpl, emits);
     response.resolve(okResponse(body.reader));
     await flush();
     expect(emits).toEqual([]);
@@ -165,7 +165,7 @@ describe('provider stream loop', () => {
     expect(emits.map((event) => event.type)).toEqual(['chunk', 'chunk']);
 
     body.finish();
-    await handle.completion;
+    await completion;
     expect(emits.map((event) => event.type)).toEqual(['chunk', 'chunk', 'done']);
   });
   it('reports a non-ok response with its status and body', async () => {
@@ -177,7 +177,7 @@ describe('provider stream loop', () => {
     }) as FakeResponse);
     const emits: StreamEvent[] = [];
 
-    await start(fetchImpl, emits).completion;
+    await start(fetchImpl, emits);
 
     expect(emits).toEqual([{ type: 'error', status: 401, body: 'bad key' }]);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
@@ -192,7 +192,7 @@ describe('provider stream loop', () => {
     }) as FakeResponse);
     const emits: StreamEvent[] = [];
 
-    await start(fetchImpl, emits).completion;
+    await start(fetchImpl, emits);
 
     expect(emits).toEqual([
       {
@@ -210,7 +210,7 @@ describe('provider stream loop', () => {
     const emits: StreamEvent[] = [];
     const body = controllableBody();
 
-    const handle = start(fetchImpl, emits, controller.signal);
+    const completion = start(fetchImpl, emits, controller.signal);
     response.resolve(okResponse(body.reader));
     await flush();
     body.push(encoder.encode('partial'));
@@ -219,7 +219,7 @@ describe('provider stream loop', () => {
 
     controller.abort();
     body.fail(new DOMException('Aborted', 'AbortError'));
-    await handle.completion;
+    await completion;
 
     expect(emits.map((event) => event.type)).toEqual(['chunk', 'done']);
     expect(body.cancel).toHaveBeenCalledTimes(1);
@@ -236,7 +236,7 @@ describe('provider stream loop', () => {
     }) as FakeResponse);
     const emits: StreamEvent[] = [];
 
-    await start(fetchImpl, emits, controller.signal).completion;
+    await start(fetchImpl, emits, controller.signal);
 
     expect(fetchImpl).not.toHaveBeenCalled();
     expect(emits).toEqual([{ type: 'done' }]);
