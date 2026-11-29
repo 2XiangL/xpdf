@@ -569,6 +569,53 @@ describe('translation session', () => {
     });
   });
 
+  it('re-clamps remembered pinned geometry when the app window shrinks', () => {
+    const { ai } = scriptedAiClient();
+    const viewport = { width: 1200, height: 800 };
+    const session = openSession(ai, { viewport });
+    const REMEMBERED = { x: 760, y: 500, width: 360, height: 220 };
+
+    session.start(INPUT);
+    session.pin();
+    session.setRect(REMEMBERED);
+    session.unpin();
+
+    // The app window shrinks while the stage is unpinned, so the remembered
+    // geometry is now off-screen. A later pin must reopen the stage on-screen.
+    viewport.width = 480;
+    viewport.height = 420;
+    session.pin();
+
+    expect(session.getSnapshot()).toMatchObject({
+      mode: 'pinned',
+      rect: { x: 112, y: 192, width: 360, height: 220 },
+      pinnedRect: { x: 112, y: 192, width: 360, height: 220 },
+    });
+  });
+
+  it('opens a new translation into the pinned stage on-screen after the app window shrinks', () => {
+    const { ai } = scriptedAiClient();
+    const viewport = { width: 1200, height: 800 };
+    const session = openSession(ai, { viewport });
+    const REMEMBERED = { x: 760, y: 500, width: 360, height: 220 };
+
+    session.start(INPUT);
+    session.pin();
+    session.setRect(REMEMBERED);
+
+    // The app window shrinks before the stage reports a re-clamp; a translation
+    // that starts while pinned must still open inside the app window.
+    viewport.width = 480;
+    viewport.height = 420;
+    session.start({ ...INPUT, text: 'A later selection' });
+
+    expect(session.getSnapshot()).toMatchObject({
+      mode: 'pinned',
+      rect: { x: 112, y: 192, width: 360, height: 220 },
+      pinnedRect: { x: 112, y: 192, width: 360, height: 220 },
+    });
+  });
+
   it('keeps the transient window size when a new translation replaces the content', () => {
     const { ai } = scriptedAiClient();
     const session = openSession(ai);

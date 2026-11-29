@@ -187,7 +187,10 @@ export function createTranslationSession(
   ): WindowRect => {
     const viewport = currentViewport();
     if (snapshot.mode === 'pinned') {
-      return snapshot.pinnedRect ?? defaultPinnedWindowRect(viewport);
+      return clampWindowRect(
+        snapshot.pinnedRect ?? defaultPinnedWindowRect(viewport),
+        viewport,
+      );
     }
     if (keepGeometry && snapshot.rect) return snapshot.rect;
     const opening = resolveTransientWindowRect(input.anchor, viewport);
@@ -225,8 +228,7 @@ export function createTranslationSession(
       ...snapshot,
       translation,
       rect,
-      pinnedRect:
-        snapshot.mode === 'pinned' ? snapshot.pinnedRect ?? rect : snapshot.pinnedRect,
+      pinnedRect: snapshot.mode === 'pinned' ? rect : snapshot.pinnedRect,
       hidden: snapshot.mode === 'pinned' ? snapshot.hidden : false,
     });
     if (!sessionContext.profile) {
@@ -255,11 +257,12 @@ export function createTranslationSession(
   const pin = (): void => {
     if (!snapshot.translation) return;
     // The first pin keeps the window where it is and remembers that geometry;
-    // a later pin session reopens the pinned stage at the remembered geometry.
-    const rect =
-      snapshot.pinnedRect ??
-      snapshot.rect ??
-      defaultPinnedWindowRect(currentViewport());
+    // a later pin session reopens at it, clamped if the app window shrank since.
+    const viewport = currentViewport();
+    const rect = clampWindowRect(
+      snapshot.pinnedRect ?? snapshot.rect ?? defaultPinnedWindowRect(viewport),
+      viewport,
+    );
     publish({ ...snapshot, mode: 'pinned', rect, pinnedRect: rect });
   };
 
