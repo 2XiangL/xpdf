@@ -283,3 +283,189 @@ export class Cdp {
     this.ws.close();
   }
 }
+
+/** Deterministic mock AI profile seeded into localStorage before the app loads. */
+export const MOCK_PROFILE_SCRIPT =
+  'try {' +
+  '  var profile = { id: "mock-profile", name: "Mock DeepSeek", presetId: "deepseek", protocol: "openai-chat", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat", customInstructions: "", createdAt: 0, updatedAt: 0 };' +
+  '  localStorage.setItem("xpdf.preferences", JSON.stringify({ version: 1, data: { uiLanguage: "en", targetLanguage: "zh-CN", contextMode: "paragraph", activeProfileId: profile.id, profiles: [profile] } }));' +
+  '} catch (error) { console.warn("preferences seed failed", error); }';
+
+/**
+ * The one floating translation window's observable state: count, status, mode,
+ * geometry, text, header labels and the body's scroll position. Used by every
+ * harness that watches the window.
+ */
+export const WINDOW_STATE_SCRIPT = `(() => {
+  const el = document.querySelector('[data-testid=translation-window]');
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  if (!el) return { count: 0, viewport };
+  const body = el.querySelector('[data-testid=translation-body]');
+  const header = el.querySelector('[data-testid=translation-window-header]');
+  const rect = el.getBoundingClientRect();
+  const bodyRect = body ? body.getBoundingClientRect() : null;
+  return {
+    count: document.querySelectorAll('[data-testid=translation-window]').length,
+    status: el.dataset.windowStatus || null,
+    mode: el.dataset.windowMode || null,
+    translationId: el.dataset.translationId || null,
+    text: body ? body.textContent.trim() : '',
+    headerText: header ? header.textContent.replace(/[ ]+/g, ' ').trim() : '',
+    rect: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height },
+    viewport: viewport,
+    body: body && bodyRect
+      ? {
+          scrollTop: body.scrollTop,
+          scrollHeight: body.scrollHeight,
+          clientHeight: body.clientHeight,
+          distance: body.scrollHeight - body.scrollTop - body.clientHeight,
+          center: {
+            x: Math.round(bodyRect.left + bodyRect.width / 2),
+            y: Math.round(bodyRect.top + bodyRect.height / 2),
+          },
+        }
+      : null,
+    at: Date.now(),
+  };
+})()`;
+
+export async function windowState(cdp) {
+  return cdp.evaluate(WINDOW_STATE_SCRIPT);
+}
+
+/** The first sample page's text lines and page rect, in viewport coordinates. */
+export const MEASURE_LINES_SCRIPT = `(() => {
+  const page = document.querySelector('[data-page-index]');
+  if (!page) return null;
+  const layer = page.querySelector('.textLayer');
+  if (!layer) return null;
+  const buckets = new Map();
+  for (const span of layer.querySelectorAll('span')) {
+    const rect = span.getBoundingClientRect();
+    if (rect.width < 1 || rect.height < 1) continue;
+    const key = Math.round(rect.top / 3);
+    if (!buckets.has(key)) buckets.set(key, []);
+    buckets.get(key).push({ rect: rect, text: span.textContent || '' });
+  }
+  const lines = Array.from(buckets.values()).map((items) => ({
+    left: Math.min.apply(null, items.map((item) => item.rect.left)),
+    right: Math.max.apply(null, items.map((item) => item.rect.right)),
+    top: Math.min.apply(null, items.map((item) => item.rect.top)),
+    bottom: Math.max.apply(null, items.map((item) => item.rect.bottom)),
+    text: items.map((item) => item.text).join('').replace(/[ ]+/g, ' ').trim(),
+  })).sort((a, b) => a.top - b.top);
+  const pageRect = page.getBoundingClientRect();
+  return {
+    lines: lines,
+    page: { left: pageRect.left, top: pageRect.top, right: pageRect.right, bottom: pageRect.bottom },
+    viewport: { width: window.innerWidth, height: window.innerHeight },
+  };
+})()`;
+
+export async function measureLines(cdp) {
+  return cdp.evaluate(MEASURE_LINES_SCRIPT);
+}
+
+/**
+ * Drags a selection across one visible line and waits for its Translate
+ * action. Used by the harnesses that need a settled selection before acting.
+ */
+export async function selectLine(cdp, { excludeWindow = true } = {}) {
+  const measured = await measureLines(cdp);
+  if (!measured) return null;
+  let excluded = null;
+  if (excludeWindow) {
+    const state = await windowState(cdp);
+    if (state.count) excluded = state.rect;
+  }
+  const lines = measured.lines.filter((line) => {
+    if (line.text.length < 20) return false;
+    if (line.top < 150) return false;
+    if (line.bottom > measured.viewport.height - 40) return false;
+    if (line.right - line.left < 140) return false;
+    if (excluded) {
+      const clear =
+        line.right < excluded.left - 8 ||
+        line.left > excluded.right + 8 ||
+        line.bottom < excluded.top - 8 ||
+        line.top > excluded.bottom + 8;
+      if (!clear) return false;
+    }
+    return true;
+  });
+  if (lines.length === 0) return null;
+  const line = lines[Math.min(1, lines.length - 1)];
+  const y = Math.round((line.top + line.bottom) / 2);
+  const startX = Math.round(line.left + 4);
+  const endX = Math.round(line.left + (line.right - line.left) * 0.7);
+  await cdp.hover(startX, y);
+  await cdp.press(startX, y);
+  await sleep(70);
+  const steps = 7;
+  for (let index = 1; index <= steps; index += 1) {
+    await cdp.move(Math.round(startX + ((endX - startX) * index) / steps), y);
+    await sleep(25);
+  }
+  await cdp.release(endX, y);
+  await sleep(180);
+  try {
+    await cdp.waitFor(
+      "Boolean(document.querySelector('[data-testid=selection-action] button'))",
+      6000,
+      'selection action',
+    );
+  } catch {
+    return null;
+  }
+  return line;
+}
+
+/** Resolves true once the element behind the CSS selector is gone. */
+export async function waitForGone(cdp, selector, timeoutMs = 6000) {
+  try {
+    await cdp.waitFor(
+      '!document.querySelector(' + JSON.stringify(selector) + ')',
+      timeoutMs,
+      selector + ' gone',
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Rounds a measurement to one decimal for harness log lines. */
+export function round(value) {
+  return Math.round(value * 10) / 10;
+}
+
+/**
+ * Collects pass/fail rows for a check harness. `setPrefix` labels the current
+ * document's scenarios; `countSkips` records skipped scenarios as passes.
+ */
+export function createRecorder({ countSkips = false } = {}) {
+  const results = [];
+  let prefix = '';
+  const label = (name) => (prefix ? prefix + ': ' + name : name);
+  function record(name, pass, detail) {
+    const labelled = label(name);
+    results.push({ name: labelled, pass: pass, detail: detail });
+    console.log((pass ? 'PASS  ' : 'FAIL  ') + labelled + ' — ' + detail);
+    return pass;
+  }
+  function skip(name, detail) {
+    if (countSkips) {
+      record(name, true, 'skipped: ' + detail);
+      return;
+    }
+    console.log('SKIP  ' + label(name) + ' — ' + detail);
+  }
+  return {
+    results: results,
+    record: record,
+    skip: skip,
+    setPrefix(value) {
+      prefix = value;
+    },
+  };
+}

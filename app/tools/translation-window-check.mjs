@@ -32,6 +32,10 @@
 //                        clamps it inside the app window; pin keeps the size.
 //   app-resize-keeps-window    resizing the app window re-clamps without
 //                        closing the window.
+//   auto-height-clamped   content growth near the bottom never pushes the
+//                        footer or the resize handle off-screen.
+//   resized-size-survives-translation   a resized transient window keeps its
+//                        explicit size when the next translation replaces it.
 //
 // Screenshots land in .screenshots/ for review (gitignored).
 //
@@ -42,7 +46,16 @@
 import { rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { Cdp, launchChrome } from './cdp-client.mjs';
+import {
+  Cdp,
+  MOCK_PROFILE_SCRIPT,
+  createRecorder,
+  launchChrome,
+  round,
+  selectLine,
+  waitForGone,
+  windowState,
+} from './cdp-client.mjs';
 
 const DOCUMENTS = process.env.XPDF_URL
   ? [{ name: 'custom', url: process.env.XPDF_URL }]
@@ -58,61 +71,12 @@ const PROFILE_DIR = resolve(process.env.XPDF_PROFILE ?? '.chrome-temp-window-che
 const SHOTS = resolve(process.env.XPDF_SHOTS ?? '../.screenshots');
 const VIEWPORT = { width: 1280, height: 900 };
 
-const PROFILE_SCRIPT =
-  'try {' +
-  '  var profile = { id: "mock-profile", name: "Mock DeepSeek", presetId: "deepseek", protocol: "openai-chat", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat", customInstructions: "", createdAt: 0, updatedAt: 0 };' +
-  '  localStorage.setItem("xpdf.preferences", JSON.stringify({ version: 1, data: { uiLanguage: "en", targetLanguage: "zh-CN", contextMode: "paragraph", activeProfileId: profile.id, profiles: [profile] } }));' +
-  '} catch (error) { console.warn("preferences seed failed", error); }';
-
-const CARD_STATE =
-  '(() => {' +
-  '  const el = document.querySelector("[data-testid=translation-card]");' +
-  '  if (!el) return { count: 0, viewport: { width: window.innerWidth, height: window.innerHeight } };' +
-  '  const rect = el.getBoundingClientRect();' +
-  '  const body = el.querySelector("[data-testid=translation-body]");' +
-  '  const header = el.querySelector("[data-testid=translation-window-header]");' +
-  '  return {' +
-  '    count: document.querySelectorAll("[data-testid=translation-card]").length,' +
-  '    status: el.dataset.cardStatus || null,' +
-  '    mode: el.dataset.cardMode || null,' +
-  '    translationId: el.dataset.translationId || null,' +
-  '    rect: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height },' +
-  '    text: body ? body.textContent.trim() : "",' +
-  '    headerText: header ? header.textContent.replace(/[ ]+/g, " ").trim() : "",' +
-  '    viewport: { width: window.innerWidth, height: window.innerHeight }' +
-  '  };' +
-  '})()';
-
 const ACTION_POINT =
   '(() => {' +
   '  const el = document.querySelector("[data-testid=selection-action] button");' +
   '  if (!el) return null;' +
   '  const rect = el.getBoundingClientRect();' +
   '  return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2), left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height };' +
-  '})()';
-
-const MEASURE_LINES =
-  '(() => {' +
-  '  const page = document.querySelector("[data-page-index]");' +
-  '  if (!page) return null;' +
-  '  const layer = page.querySelector(".textLayer");' +
-  '  if (!layer) return null;' +
-  '  const buckets = new Map();' +
-  '  for (const span of layer.querySelectorAll("span")) {' +
-  '    const rect = span.getBoundingClientRect();' +
-  '    if (rect.width < 1 || rect.height < 1) continue;' +
-  '    const key = Math.round(rect.top / 3);' +
-  '    if (!buckets.has(key)) buckets.set(key, []);' +
-  '    buckets.get(key).push({ rect: rect, text: span.textContent || "" });' +
-  '  }' +
-  '  const lines = Array.from(buckets.values()).map((items) => ({' +
-  '    left: Math.min.apply(null, items.map((item) => item.rect.left)),' +
-  '    right: Math.max.apply(null, items.map((item) => item.rect.right)),' +
-  '    top: Math.min.apply(null, items.map((item) => item.rect.top)),' +
-  '    bottom: Math.max.apply(null, items.map((item) => item.rect.bottom)),' +
-  '    text: items.map((item) => item.text).join("").replace(/[ ]+/g, " ").trim()' +
-  '  })).sort((a, b) => a.top - b.top);' +
-  '  return { lines: lines, viewport: { width: window.innerWidth, height: window.innerHeight } };' +
   '})()';
 
 const SCROLL_STATE =
@@ -125,8 +89,8 @@ const SCROLL_STATE =
 
 const FREE_POINT =
   '(() => {' +
-  '  const card = document.querySelector("[data-testid=translation-card]");' +
-  '  const rect = card ? card.getBoundingClientRect() : null;' +
+  '  const win = document.querySelector("[data-testid=translation-window]");' +
+  '  const rect = win ? win.getBoundingClientRect() : null;' +
   '  const page = document.querySelector("[data-page-index]");' +
   '  const scroller = page ? page.closest(".overflow-auto") : null;' +
   '  if (!scroller) return null;' +
@@ -136,7 +100,7 @@ const FREE_POINT =
   '    if (rect && x >= rect.left - 2 && x <= rect.right + 2 && y >= rect.top - 2 && y <= rect.bottom + 2) return false;' +
   '    const el = document.elementFromPoint(x, y);' +
   '    if (!el) return false;' +
-  '    if (el.closest("[data-testid=translation-card]")) return false;' +
+  '    if (el.closest("[data-testid=translation-window]")) return false;' +
   '    if (el.closest("[data-testid=selection-action]")) return false;' +
   '    if (el.closest("button")) return false;' +
   '    if (!scroller.contains(el)) return false;' +
@@ -154,22 +118,8 @@ const FREE_POINT =
   '  return null;' +
   '})()';
 
-const results = [];
+const recorder = createRecorder({ countSkips: true });
 let documentName = '';
-
-function record(name, pass, detail) {
-  const label = documentName ? documentName + ': ' + name : name;
-  results.push({ name: label, pass: pass, detail: detail });
-  console.log((pass ? 'PASS  ' : 'FAIL  ') + label + ' — ' + detail);
-}
-
-function skip(name, reason) {
-  record(name, true, 'skipped: ' + reason);
-}
-
-function round(value) {
-  return Math.round(value * 10) / 10;
-}
 
 function describeRect(rect) {
   return '[x ' + round(rect.left) + ', y ' + round(rect.top) + ', ' + round(rect.width) + ' x ' + round(rect.height) + ']';
@@ -200,53 +150,36 @@ function insideViewport(rect, viewport, tolerance) {
   );
 }
 
-async function cardState(cdp) {
-  return cdp.evaluate(CARD_STATE);
-}
-
-async function waitForCard(cdp, timeoutMs) {
+async function waitForWindow(cdp, timeoutMs) {
   await cdp.waitFor(
-    'Boolean(document.querySelector("[data-testid=translation-card]"))',
+    'Boolean(document.querySelector("[data-testid=translation-window]"))',
     timeoutMs ?? 15000,
     'translation window',
   );
-  return cardState(cdp);
+  return windowState(cdp);
 }
 
 async function waitForTranslationText(cdp, timeoutMs) {
   await cdp.waitFor(
     '(() => {' +
-      '  const el = document.querySelector("[data-testid=translation-card]");' +
+      '  const el = document.querySelector("[data-testid=translation-window]");' +
       '  if (!el) return false;' +
-      '  const status = el.dataset.cardStatus;' +
+      '  const status = el.dataset.windowStatus;' +
       '  return (status === "streaming" || status === "complete") && Boolean(document.querySelector("[data-testid=translation-body]").textContent.trim());' +
       '})()',
     timeoutMs ?? 15000,
     'translation text',
   );
-  return cardState(cdp);
+  return windowState(cdp);
 }
 
-async function waitForGone(cdp, selector, timeoutMs) {
-  try {
-    await cdp.waitFor(
-      '!document.querySelector(' + JSON.stringify('[data-testid=' + selector + ']') + ')',
-      timeoutMs ?? 4000,
-      selector + ' gone',
-    );
-    return true;
-  } catch (error) {
-    return false;
-  }
-}
-
-async function dismissCard(cdp) {
-  const state = await cardState(cdp);
+async function dismissWindow(cdp) {
+  const state = await windowState(cdp);
   if (!state.count) return;
   await cdp.evaluate(
     'document.querySelector("[data-testid=translation-close]")?.click()',
   );
-  await waitForGone(cdp, 'translation-card', 4000);
+  await waitForGone(cdp, '[data-testid=translation-window]', 4000);
 }
 
 async function pointFor(cdp, testId, offsetX) {
@@ -290,56 +223,6 @@ async function dragHeader(cdp, dx, dy) {
   return dragTestId(cdp, 'translation-window-header', dx, dy, 40);
 }
 
-async function selectLine(cdp) {
-  const measured = await cdp.evaluate(MEASURE_LINES);
-  if (!measured) return null;
-  const state = await cardState(cdp);
-  const excluded = state.count ? state.rect : null;
-  const lines = measured.lines.filter((line) => {
-    if (line.text.length < 20) return false;
-    if (line.top < 150) return false;
-    if (line.bottom > measured.viewport.height - 40) return false;
-    if (line.right - line.left < 140) return false;
-    if (excluded) {
-      const clear =
-        line.right < excluded.left - 8 ||
-        line.left > excluded.right + 8 ||
-        line.bottom < excluded.top - 8 ||
-        line.top > excluded.bottom + 8;
-      if (!clear) return false;
-    }
-    return true;
-  });
-  if (lines.length === 0) return null;
-  const line = lines[Math.min(1, lines.length - 1)];
-  const y = Math.round((line.top + line.bottom) / 2);
-  const startX = Math.round(line.left + 4);
-  const endX = Math.round(line.left + (line.right - line.left) * 0.7);
-  await cdp.hover(startX, y);
-  await cdp.press(startX, y);
-  await sleep(70);
-  const steps = 7;
-  for (let index = 1; index <= steps; index += 1) {
-    await cdp.move(
-      Math.round(startX + ((endX - startX) * index) / steps),
-      y,
-    );
-    await sleep(25);
-  }
-  await cdp.release(endX, y);
-  await sleep(180);
-  try {
-    await cdp.waitFor(
-      'Boolean(document.querySelector("[data-testid=selection-action] button"))',
-      6000,
-      'selection action',
-    );
-  } catch (error) {
-    return null;
-  }
-  return line;
-}
-
 async function clickAction(cdp) {
   const point = await cdp.evaluate(ACTION_POINT);
   if (!point) return null;
@@ -352,8 +235,8 @@ async function translate(cdp) {
   if (!line) return { ok: false, reason: 'no selectable line or action' };
   const action = await clickAction(cdp);
   if (!action) return { ok: false, reason: 'action vanished before clicking' };
-  const card = await waitForCard(cdp);
-  return { ok: true, action: action, card: card };
+  const win = await waitForWindow(cdp);
+  return { ok: true, action: action, window: win };
 }
 
 async function outsidePoint(cdp) {
@@ -365,7 +248,7 @@ async function outsidePoint(cdp) {
 async function scenarioOpens(cdp, shots) {
   const started = await translate(cdp);
   if (!started.ok) {
-    record('window-opens-near-action', false, started.reason);
+    recorder.record('window-opens-near-action', false, started.reason);
     return false;
   }
   const state = await waitForTranslationText(cdp);
@@ -374,11 +257,11 @@ async function scenarioOpens(cdp, shots) {
     state.rect.bottom <= started.action.top - 2 ||
     state.rect.top >= started.action.bottom - 2;
   const ok =
-    started.card.count === 1 &&
+    started.window.count === 1 &&
     state.mode === 'transient' &&
     inside &&
     belowOrAbove;
-  record(
+  recorder.record(
     'window-opens-near-action',
     ok,
     'action ' + describeRect(started.action) + ', window ' + describeRect(state.rect) + ', mode ' + state.mode + ', status ' + state.status + ', inside app window ' + inside,
@@ -388,15 +271,15 @@ async function scenarioOpens(cdp, shots) {
 }
 
 async function scenarioFixedOnScroll(cdp) {
-  const before = await cardState(cdp);
+  const before = await windowState(cdp);
   if (!before.count) {
-    record('window-fixed-on-scroll', false, 'no window to scroll under');
+    recorder.record('window-fixed-on-scroll', false, 'no window to scroll under');
     return false;
   }
   const point = await outsidePoint(cdp);
   const scrollerBefore = await cdp.evaluate(SCROLL_STATE);
   if (!point) {
-    record('window-fixed-on-scroll', false, 'no scroll point outside the window');
+    recorder.record('window-fixed-on-scroll', false, 'no scroll point outside the window');
     return false;
   }
   for (let index = 0; index < 3; index += 1) {
@@ -419,10 +302,10 @@ async function scenarioFixedOnScroll(cdp) {
     scrolled = false;
   }
   await sleep(250);
-  const after = await cardState(cdp);
+  const after = await windowState(cdp);
   const ok =
     scrolled && after.count === 1 && samePosition(before.rect, after.rect);
-  record(
+  recorder.record(
     'window-fixed-on-scroll',
     ok,
     'scrollTop ' + (scrollerBefore ? scrollerBefore.top : '?') + ' -> ' + JSON.stringify(await cdp.evaluate(SCROLL_STATE)) + '; window ' + describeRect(before.rect) + ' -> ' + describeRect(after.rect) + ' (auto height may grow with content)',
@@ -431,9 +314,9 @@ async function scenarioFixedOnScroll(cdp) {
 }
 
 async function scenarioZoomKeeps(cdp) {
-  const before = await cardState(cdp);
+  const before = await windowState(cdp);
   if (!before.count) {
-    record('zoom-keeps-window', false, 'no window before zoom');
+    recorder.record('zoom-keeps-window', false, 'no window before zoom');
     return false;
   }
   const canvasBefore = await cdp.evaluate(
@@ -463,9 +346,9 @@ async function scenarioZoomKeeps(cdp) {
     zoomed = false;
   }
   await sleep(400);
-  const after = await cardState(cdp);
+  const after = await windowState(cdp);
   const ok = zoomed && after.count === 1 && samePosition(before.rect, after.rect);
-  record(
+  recorder.record(
     'zoom-keeps-window',
     ok,
     'zoom ' + (zoomed ? 'applied' : 'not applied') + '; window ' + describeRect(before.rect) + ' -> ' + describeRect(after.rect) + ', mode ' + after.mode,
@@ -474,19 +357,19 @@ async function scenarioZoomKeeps(cdp) {
 }
 
 async function scenarioTransientOutsideClick(cdp) {
-  const before = await cardState(cdp);
+  const before = await windowState(cdp);
   if (!before.count || before.mode !== 'transient') {
-    record('transient-outside-click', false, 'no transient window to dismiss');
+    recorder.record('transient-outside-click', false, 'no transient window to dismiss');
     return false;
   }
   const point = await outsidePoint(cdp);
   if (!point) {
-    record('transient-outside-click', false, 'no outside point found');
+    recorder.record('transient-outside-click', false, 'no outside point found');
     return false;
   }
   await cdp.click(point.x, point.y);
-  const gone = await waitForGone(cdp, 'translation-card', 4000);
-  record(
+  const gone = await waitForGone(cdp, 'translation-window', 4000);
+  recorder.record(
     'transient-outside-click',
     gone,
     'outside pointer-down at (' + point.x + ', ' + point.y + '); window ' + (gone ? 'dismissed' : 'still present'),
@@ -497,7 +380,7 @@ async function scenarioTransientOutsideClick(cdp) {
 async function scenarioPinned(cdp, shots) {
   const started = await translate(cdp);
   if (!started.ok) {
-    record('pinned-ignores-outside-and-escape', false, started.reason);
+    recorder.record('pinned-ignores-outside-and-escape', false, started.reason);
     return false;
   }
   await waitForTranslationText(cdp);
@@ -505,7 +388,7 @@ async function scenarioPinned(cdp, shots) {
   let pinned = null;
   try {
     pinned = await cdp.waitFor(
-      '(() => { const el = document.querySelector("[data-testid=translation-card]"); return el ? el.dataset.cardMode === "pinned" : false; })()',
+      '(() => { const el = document.querySelector("[data-testid=translation-window]"); return el ? el.dataset.windowMode === "pinned" : false; })()',
       4000,
       'pinned mode',
     );
@@ -516,17 +399,17 @@ async function scenarioPinned(cdp, shots) {
   const point = await outsidePoint(cdp);
   if (point) await cdp.click(point.x, point.y);
   await sleep(450);
-  const afterOutside = await cardState(cdp);
+  const afterOutside = await windowState(cdp);
   await cdp.pressKey('Escape');
   await sleep(400);
-  const afterEscape = await cardState(cdp);
+  const afterEscape = await windowState(cdp);
   const ok =
     pinnedClick &&
     afterOutside.count === 1 &&
     afterOutside.mode === 'pinned' &&
     afterEscape.count === 1 &&
     afterEscape.mode === 'pinned';
-  record(
+  recorder.record(
     'pinned-ignores-outside-and-escape',
     ok,
     'pin clicked ' + pinnedClick + '; outside click -> ' + (afterOutside.count ? afterOutside.mode : 'dismissed') + '; Escape -> ' + (afterEscape.count ? afterEscape.mode : 'dismissed'),
@@ -536,30 +419,30 @@ async function scenarioPinned(cdp, shots) {
 }
 
 async function scenarioPinInheritance(cdp, shots) {
-  const beforePin = await cardState(cdp);
+  const beforePin = await windowState(cdp);
   if (!beforePin.count || beforePin.mode !== 'pinned') {
-    record('pin-inherits-translation', false, 'window is not pinned');
+    recorder.record('pin-inherits-translation', false, 'window is not pinned');
     return false;
   }
   // Give the next selection room: move the pinned stage away from the text.
   await dragHeader(cdp, -300, 60);
-  const moved = await cardState(cdp);
+  const moved = await windowState(cdp);
   if (!moved.count) {
-    record('pin-inherits-translation', false, 'could not move the pinned window');
+    recorder.record('pin-inherits-translation', false, 'could not move the pinned window');
     return false;
   }
   const firstId = moved.translationId;
   const textBefore = moved.text;
   const line = await selectLine(cdp);
   if (!line) {
-    record('pin-inherits-translation', false, 'no selectable line clear of the pinned window');
+    recorder.record('pin-inherits-translation', false, 'no selectable line clear of the pinned window');
     return false;
   }
   await clickAction(cdp);
   try {
     await cdp.waitFor(
       '(() => {' +
-        '  const el = document.querySelector("[data-testid=translation-card]");' +
+        '  const el = document.querySelector("[data-testid=translation-window]");' +
         '  return Boolean(el) && el.dataset.translationId !== ' + JSON.stringify(firstId) + ';' +
         '})()',
       15000,
@@ -570,14 +453,14 @@ async function scenarioPinInheritance(cdp, shots) {
   }
   const inherited = await waitForTranslationText(cdp, 15000).catch(() => null);
   await sleep(250);
-  const after = await cardState(cdp);
+  const after = await windowState(cdp);
   const textChanged = Boolean(inherited) && after.text !== textBefore;
   const ok =
     after.count === 1 &&
     after.mode === 'pinned' &&
     samePosition(after.rect, moved.rect) &&
     textChanged;
-  record(
+  recorder.record(
     'pin-inherits-translation',
     ok,
     'window count ' + after.count + ', mode ' + after.mode + ', geometry ' + describeRect(moved.rect) + ' -> ' + describeRect(after.rect) + ', content ' + (textChanged ? 'replaced' : 'unchanged'),
@@ -587,18 +470,18 @@ async function scenarioPinInheritance(cdp, shots) {
 }
 
 async function scenarioUnpin(cdp, shots) {
-  const before = await cardState(cdp);
+  const before = await windowState(cdp);
   if (!before.count || before.mode !== 'pinned') {
-    record('unpin-keeps-geometry', false, 'window is not pinned');
+    recorder.record('unpin-keeps-geometry', false, 'window is not pinned');
     return false;
   }
   await dragHeader(cdp, 40, 30);
-  const moved = await cardState(cdp);
+  const moved = await windowState(cdp);
   const unpinClick = await clickTestId(cdp, 'translation-pin');
   let unpinned = false;
   try {
     await cdp.waitFor(
-      '(() => { const el = document.querySelector("[data-testid=translation-card]"); return el ? el.dataset.cardMode === "transient" : false; })()',
+      '(() => { const el = document.querySelector("[data-testid=translation-window]"); return el ? el.dataset.windowMode === "transient" : false; })()',
       4000,
       'transient mode',
     );
@@ -607,14 +490,14 @@ async function scenarioUnpin(cdp, shots) {
     unpinned = false;
   }
   await sleep(250);
-  const after = await cardState(cdp);
+  const after = await windowState(cdp);
   const ok =
     unpinClick &&
     unpinned &&
     after.count === 1 &&
     after.mode === 'transient' &&
     sameRect(moved.rect, after.rect);
-  record(
+  recorder.record(
     'unpin-keeps-geometry',
     ok,
     'Unpin clicked ' + unpinClick + '; mode ' + after.mode + '; geometry ' + describeRect(moved.rect) + ' -> ' + describeRect(after.rect),
@@ -622,8 +505,8 @@ async function scenarioUnpin(cdp, shots) {
   await cdp.screenshot(shots + '/' + documentName + '-unpinned.png');
   const point = await outsidePoint(cdp);
   if (point) await cdp.click(point.x, point.y);
-  const gone = await waitForGone(cdp, 'translation-card', 4000);
-  record(
+  const gone = await waitForGone(cdp, 'translation-window', 4000);
+  recorder.record(
     'unpinned-transient-dismisses',
     gone,
     'outside pointer-down after unpin; window ' + (gone ? 'dismissed' : 'still present'),
@@ -634,17 +517,17 @@ async function scenarioUnpin(cdp, shots) {
 async function scenarioCloseEndsPinMode(cdp) {
   const started = await translate(cdp);
   if (!started.ok) {
-    record('close-ends-pin-mode', false, started.reason);
+    recorder.record('close-ends-pin-mode', false, started.reason);
     return false;
   }
   await waitForTranslationText(cdp);
   await clickTestId(cdp, 'translation-pin');
   await sleep(300);
-  const pinned = await cardState(cdp);
+  const pinned = await windowState(cdp);
   const closeClick = await clickTestId(cdp, 'translation-close');
-  const gone = await waitForGone(cdp, 'translation-card', 4000);
+  const gone = await waitForGone(cdp, 'translation-window', 4000);
   const reopened = await translate(cdp);
-  const reopenedState = reopened.ok ? await cardState(cdp) : null;
+  const reopenedState = reopened.ok ? await windowState(cdp) : null;
   const ok =
     pinned.mode === 'pinned' &&
     closeClick &&
@@ -652,32 +535,32 @@ async function scenarioCloseEndsPinMode(cdp) {
     Boolean(reopenedState) &&
     reopenedState.count === 1 &&
     reopenedState.mode === 'transient';
-  record(
+  recorder.record(
     'close-ends-pin-mode',
     ok,
     'pinned close ' + (gone ? 'closed the window' : 'did not close') + '; next translation opened ' + (reopenedState ? reopenedState.mode : 'nothing'),
   );
-  if (reopenedState && reopenedState.count) await dismissCard(cdp);
+  if (reopenedState && reopenedState.count) await dismissWindow(cdp);
   return ok;
 }
 
 async function scenarioStopAndRetry(cdp, shots) {
   const started = await translate(cdp);
   if (!started.ok) {
-    record('stop-keeps-partial-and-retry', false, started.reason);
+    recorder.record('stop-keeps-partial-and-retry', false, started.reason);
     return false;
   }
   await waitForTranslationText(cdp);
-  const streaming = await cardState(cdp);
+  const streaming = await windowState(cdp);
   const stopClick = await clickTestId(cdp, 'translation-stop');
   let stopped = null;
   try {
     await cdp.waitFor(
-      '(() => { const el = document.querySelector("[data-testid=translation-card]"); return el ? el.dataset.cardStatus === "stopped" : false; })()',
+      '(() => { const el = document.querySelector("[data-testid=translation-window]"); return el ? el.dataset.windowStatus === "stopped" : false; })()',
       5000,
       'stopped status',
     );
-    stopped = await cardState(cdp);
+    stopped = await windowState(cdp);
   } catch (error) {
     stopped = null;
   }
@@ -690,21 +573,21 @@ async function scenarioStopAndRetry(cdp, shots) {
     stopped.status === 'stopped' &&
     stopped.text.trim().length > 0 &&
     retryVisible;
-  record(
+  recorder.record(
     'stop-keeps-partial-and-retry',
     okStop,
     'Stop clicked ' + stopClick + '; status ' + (stopped ? stopped.status : 'missing') + '; partial ' + (stopped ? stopped.text.trim().length : 0) + ' chars; Retry ' + (retryVisible ? 'visible' : 'missing'),
   );
   if (stopped) await cdp.screenshot(shots + '/' + documentName + '-stopped.png');
   if (!okStop) {
-    await dismissCard(cdp);
+    await dismissWindow(cdp);
     return false;
   }
   const retryClick = await clickTestId(cdp, 'translation-retry');
   let retried = false;
   try {
     await cdp.waitFor(
-      '(() => { const el = document.querySelector("[data-testid=translation-card]"); if (!el) return false; const status = el.dataset.cardStatus; return status === "requesting" || status === "streaming" || status === "complete"; })()',
+      '(() => { const el = document.querySelector("[data-testid=translation-window]"); if (!el) return false; const status = el.dataset.windowStatus; return status === "requesting" || status === "streaming" || status === "complete"; })()',
       6000,
       'retried status',
     );
@@ -713,33 +596,33 @@ async function scenarioStopAndRetry(cdp, shots) {
     retried = false;
   }
   await sleep(200);
-  const after = await cardState(cdp);
+  const after = await windowState(cdp);
   const ok =
     retryClick &&
     retried &&
     after.count === 1 &&
     after.status !== 'stopped' &&
     samePosition(after.rect, streaming.rect);
-  record(
+  recorder.record(
     'retry-keeps-geometry',
     ok,
     'Retry clicked ' + retryClick + '; status ' + after.status + '; geometry ' + describeRect(streaming.rect) + ' -> ' + describeRect(after.rect),
   );
-  await dismissCard(cdp);
+  await dismissWindow(cdp);
   return ok;
 }
 
 async function scenarioResize(cdp, shots) {
   const started = await translate(cdp);
   if (!started.ok) {
-    record('resize-clamps', false, started.reason);
+    recorder.record('resize-clamps', false, started.reason);
     return false;
   }
   await waitForTranslationText(cdp);
-  const before = await cardState(cdp);
+  const before = await windowState(cdp);
   await dragTestId(cdp, 'translation-window-resize', 120, 80);
   await sleep(250);
-  const grown = await cardState(cdp);
+  const grown = await windowState(cdp);
   const grew =
     grown.count === 1 &&
     grown.rect.width > before.rect.width + 80 &&
@@ -747,56 +630,188 @@ async function scenarioResize(cdp, shots) {
     samePosition(grown.rect, before.rect);
   await clickTestId(cdp, 'translation-pin');
   await sleep(300);
-  const pinned = await cardState(cdp);
+  const pinned = await windowState(cdp);
   const pinKeptSize =
     pinned.mode === 'pinned' && sameRect(pinned.rect, grown.rect);
   await dragHeader(cdp, 2000, 2000);
-  const dragged = await cardState(cdp);
+  const dragged = await windowState(cdp);
   const dragInside =
     dragged.count === 1 && insideViewport(dragged.rect, dragged.viewport);
   await dragTestId(cdp, 'translation-window-resize', 2000, 2000);
   await sleep(350);
-  const clamped = await cardState(cdp);
+  const clamped = await windowState(cdp);
   const inside = clamped.count === 1 && insideViewport(clamped.rect, clamped.viewport);
   const ok = grew && pinKeptSize && dragInside && inside;
-  record(
+  recorder.record(
     'resize-clamps',
     ok,
     'grew ' + describeRect(before.rect) + ' -> ' + describeRect(grown.rect) + ' (' + grew + '); pinned kept size ' + pinKeptSize + '; drag to the edge -> ' + describeRect(dragged.rect) + ' inside ' + dragInside + '; resize to the edge -> ' + describeRect(clamped.rect) + ' inside ' + inside,
   );
   await cdp.screenshot(shots + '/' + documentName + '-resized.png');
-  await dismissCard(cdp);
+  await dismissWindow(cdp);
   return ok;
 }
 
 async function scenarioAppResize(cdp) {
   const started = await translate(cdp);
   if (!started.ok) {
-    record('app-resize-keeps-window', false, started.reason);
+    recorder.record('app-resize-keeps-window', false, started.reason);
     return false;
   }
   await waitForTranslationText(cdp);
-  const before = await cardState(cdp);
+  const before = await windowState(cdp);
   await cdp.setViewport(1120, 760);
   await sleep(700);
-  const after = await cardState(cdp);
+  const after = await windowState(cdp);
   const inside = after.count === 1 && insideViewport(after.rect, after.viewport);
   await cdp.setViewport(VIEWPORT.width, VIEWPORT.height);
   await sleep(400);
-  const restored = await cardState(cdp);
+  const restored = await windowState(cdp);
   const ok =
     after.count === 1 && inside && restored.count === 1 && insideViewport(restored.rect, restored.viewport);
-  record(
+  recorder.record(
     'app-resize-keeps-window',
     ok,
     'window ' + describeRect(before.rect) + ' -> ' + (after.count ? describeRect(after.rect) : 'gone') + ' after app resize; inside ' + inside + '; after restore ' + (restored.count ? describeRect(restored.rect) : 'gone'),
   );
-  await dismissCard(cdp);
+  await dismissWindow(cdp);
+  return ok;
+}
+
+
+/**
+ * Content growth must never push the footer or the resize handle off-screen.
+ * Drags the still-short window to the bottom while it streams, then checks
+ * every later landing spot stays inside the app window.
+ */
+async function scenarioAutoHeightClamp(cdp, shots) {
+  const started = await translate(cdp);
+  if (!started.ok) {
+    recorder.record('auto-height-clamped', false, started.reason);
+    return false;
+  }
+  await waitForWindow(cdp);
+  // Move the window as low as it goes while its body is still short.
+  await dragHeader(cdp, 0, 2000);
+  const before = await windowState(cdp);
+  let maxOverflow = 0;
+  let state = before;
+  let grew = false;
+  const deadline = Date.now() + 20000;
+  while (Date.now() < deadline) {
+    state = await windowState(cdp);
+    if (!state.count) break;
+    maxOverflow = Math.max(
+      maxOverflow,
+      state.rect.bottom - state.viewport.height,
+    );
+    if (state.text.trim().length > before.text.trim().length) grew = true;
+    if (state.status === 'complete') break;
+    await sleep(80);
+  }
+  const chrome = await cdp.evaluate(
+    '(() => {' +
+      '  const read = (testId) => {' +
+      '    const el = document.querySelector("[data-testid=" + testId + "]");' +
+      '    if (!el) return null;' +
+      '    const rect = el.getBoundingClientRect();' +
+      '    return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };' +
+      '  };' +
+      '  return { footer: read("translation-copy"), resize: read("translation-window-resize"), viewport: { width: window.innerWidth, height: window.innerHeight } };' +
+      '})()',
+  );
+  const inside = (rect, viewport) =>
+    Boolean(rect) &&
+    rect.left >= -1 &&
+    rect.top >= -1 &&
+    rect.right <= viewport.width + 1 &&
+    rect.bottom <= viewport.height + 1;
+  const footerInside = inside(chrome.footer, chrome.viewport);
+  const handleInside = inside(chrome.resize, chrome.viewport);
+  const ok =
+    before.count === 1 && grew && maxOverflow <= 1 && footerInside && handleInside;
+  recorder.record(
+    'auto-height-clamped',
+    ok,
+    'content ' + before.text.trim().length + ' -> ' + state.text.trim().length + ' chars while the window sat at y ' + round(before.rect.top) + '; max overflow ' + round(maxOverflow) + 'px; footer ' + (footerInside ? 'visible' : 'off-screen') + '; resize handle ' + (handleInside ? 'visible' : 'off-screen'),
+  );
+  if (state.count) {
+    await cdp.screenshot(shots + '/' + documentName + '-auto-height.png');
+  }
+  await dismissWindow(cdp);
+  return ok;
+}
+
+/** A size the reader drags out must survive the next translation's content. */
+async function scenarioResizedSizeSurvives(cdp, shots) {
+  const started = await translate(cdp);
+  if (!started.ok) {
+    recorder.record('resized-size-survives-translation', false, started.reason);
+    return false;
+  }
+  await waitForTranslationText(cdp);
+  await dragTestId(cdp, 'translation-window-resize', 120, 80);
+  await sleep(250);
+  const resized = await windowState(cdp);
+  const previousId = resized.translationId;
+  // A pointer selection would first dismiss the transient window, so make the
+  // next selection without a pointer-down and use the translate shortcut; the
+  // new translation then replaces the content of the same resized window.
+  await cdp.evaluate(
+    '(() => {' +
+      '  const page = document.querySelector("[data-page-index]");' +
+      '  const spans = [...page.querySelectorAll(".textLayer span")].filter((span) => (span.textContent || "").trim().length > 20);' +
+      '  const span = spans[Math.min(2, spans.length - 1)];' +
+      '  if (!span || !span.firstChild) return false;' +
+      '  const range = document.createRange();' +
+      '  range.setStart(span.firstChild, 1);' +
+      '  range.setEnd(span.firstChild, Math.min(12, span.firstChild.textContent.length));' +
+      '  const selection = window.getSelection();' +
+      '  selection.removeAllRanges();' +
+      '  selection.addRange(range);' +
+      '  document.dispatchEvent(new Event("selectionchange"));' +
+      '  return true;' +
+      '})()',
+  );
+  await sleep(400);
+  await cdp.pressKey('E', { modifiers: 10, code: 'KeyE', keyCode: 69 }); // Ctrl+Shift+E
+  try {
+    await cdp.waitFor(
+      '(() => {' +
+        '  const el = document.querySelector("[data-testid=translation-window]");' +
+        '  return Boolean(el) && el.dataset.translationId !== ' + JSON.stringify(previousId) + ';' +
+        '})()',
+      15000,
+      'the next translation to replace the content',
+    );
+  } catch (error) {
+    // Reported by the assertion below.
+  }
+  await waitForTranslationText(cdp, 15000).catch(() => null);
+  await sleep(250);
+  const after = await windowState(cdp);
+  const sameSize =
+    Math.abs(after.rect.width - resized.rect.width) <= 1.5 &&
+    Math.abs(after.rect.height - resized.rect.height) <= 1.5;
+  const ok =
+    after.count === 1 &&
+    after.translationId !== previousId &&
+    sameSize;
+  recorder.record(
+    'resized-size-survives-translation',
+    ok,
+    'resized to ' + round(resized.rect.width) + ' x ' + round(resized.rect.height) + '; next translation ' + (after.count ? round(after.rect.width) + ' x ' + round(after.rect.height) : 'missing') + ' at [' + (after.count ? Math.round(after.rect.left) + ', ' + Math.round(after.rect.top) : '?') + ']',
+  );
+  if (after.count) {
+    await cdp.screenshot(shots + '/' + documentName + '-resized-next-translation.png');
+  }
+  await dismissWindow(cdp);
   return ok;
 }
 
 async function runDocument(cdp, document_) {
   documentName = document_.name;
+  recorder.setPrefix(documentName);
   console.log('');
   console.log('=== ' + document_.name + ': ' + document_.url);
   await cdp.navigate(document_.url);
@@ -811,35 +826,40 @@ async function runDocument(cdp, document_) {
   const seeded = await cdp.evaluate(
     'window.localStorage.getItem("xpdf.preferences")',
   );
-  record('mock-profile-seeded', Boolean(seeded), seeded ? 'localStorage profile available to the browser mock AI client' : 'preferences were not seeded');
+  recorder.record('mock-profile-seeded', Boolean(seeded), seeded ? 'localStorage profile available to the browser mock AI client' : 'preferences were not seeded');
 
   const steps = [
     () => scenarioOpens(cdp, SHOTS),
     () => scenarioFixedOnScroll(cdp),
     () => scenarioZoomKeeps(cdp),
     () => scenarioTransientOutsideClick(cdp),
+    // The resize scenario pins before any geometry is remembered, then ends
+    // that pin session; later scenarios still exercise remembered geometry.
+    () => scenarioResize(cdp, SHOTS),
     () => scenarioPinned(cdp, SHOTS),
     () => scenarioPinInheritance(cdp, SHOTS),
     () => scenarioUnpin(cdp, SHOTS),
     () => scenarioCloseEndsPinMode(cdp),
     () => scenarioStopAndRetry(cdp, SHOTS),
-    () => scenarioResize(cdp, SHOTS),
+    () => scenarioAutoHeightClamp(cdp, SHOTS),
+    () => scenarioResizedSizeSurvives(cdp, SHOTS),
     () => scenarioAppResize(cdp),
   ];
   for (const step of steps) {
     try {
       const ok = await step();
-      if (!ok) await dismissCard(cdp);
+      if (!ok) await dismissWindow(cdp);
     } catch (error) {
-      record('scenario-exception', false, error.message);
+      recorder.record('scenario-exception', false, error.message);
       try {
-        await dismissCard(cdp);
+        await dismissWindow(cdp);
       } catch (cleanupError) {
         // ignore cleanup failures
       }
     }
   }
   documentName = '';
+  recorder.setPrefix('');
 }
 
 async function main() {
@@ -851,14 +871,14 @@ async function main() {
     await cdp.send('Page.enable');
     await cdp.send('Runtime.enable');
     await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
-      source: PROFILE_SCRIPT,
+      source: MOCK_PROFILE_SCRIPT,
     });
     await cdp.setViewport(VIEWPORT.width, VIEWPORT.height);
     for (const document_ of DOCUMENTS) {
       try {
         await runDocument(cdp, document_);
       } catch (error) {
-        record('document-run', false, error.message);
+        recorder.record('document-run', false, error.message);
       }
     }
   } finally {
@@ -867,9 +887,9 @@ async function main() {
     await sleep(300);
   }
 
-  const failed = results.filter((entry) => !entry.pass);
+  const failed = recorder.results.filter((entry) => !entry.pass);
   console.log('');
-  console.log(results.length - failed.length + '/' + results.length + ' scenarios passed');
+  console.log(recorder.results.length - failed.length + '/' + recorder.results.length + ' scenarios passed');
   console.log('screenshots: ' + SHOTS);
   if (cdp && cdp.consoleLines.length > 0) {
     const exceptions = cdp.consoleLines.filter((line) => line.startsWith('[exception]'));

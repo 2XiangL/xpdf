@@ -11,7 +11,7 @@
 // dev "slow stream" demo state first so the whole status timeline and the
 // auto-follow behaviour stay observable, then translates a selection and
 // asserts:
-//   stream-timeline   data-card-status goes requesting -> streaming -> complete
+//   stream-timeline   data-window-status goes requesting -> streaming -> complete
 //   token-growth      text length grows across many polls while streaming and
 //                     the streaming phase lasts far longer than one frame
 //   auto-follow       while at the bottom, the newest text stays in view;
@@ -26,7 +26,15 @@
 import { rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { Cdp, launchChrome } from './cdp-client.mjs';
+import {
+  Cdp,
+  MOCK_PROFILE_SCRIPT,
+  createRecorder,
+  launchChrome,
+  round,
+  selectLine,
+  windowState,
+} from './cdp-client.mjs';
 
 const BASE_URL = (process.env.XPDF_URL ?? 'http://localhost:5173/').replace(/\?.*$/, '');
 const SETTINGS_URL = BASE_URL + '?route=settings&tab=general';
@@ -40,63 +48,6 @@ const VIEWPORT = { width: 1280, height: 900 };
 const SAMPLE_TITLE = 'Reading with AI';
 const FOLLOW_DISTANCE = 12;
 
-const PROFILE_SCRIPT =
-  'try {' +
-  '  var profile = { id: "mock-profile", name: "Mock DeepSeek", presetId: "deepseek", protocol: "openai-chat", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat", customInstructions: "", createdAt: 0, updatedAt: 0 };' +
-  '  localStorage.setItem("xpdf.preferences", JSON.stringify({ version: 1, data: { uiLanguage: "en", targetLanguage: "zh-CN", contextMode: "paragraph", activeProfileId: profile.id, profiles: [profile] } }));' +
-  '} catch (error) { console.warn("preferences seed failed", error); }';
-
-const CARD_STATE = `(() => {
-  const el = document.querySelector('[data-testid=translation-card]');
-  if (!el) return { count: 0, at: Date.now() };
-  const body = el.querySelector('[data-testid=translation-body]');
-  const rect = el.getBoundingClientRect();
-  const bodyRect = body ? body.getBoundingClientRect() : null;
-  return {
-    count: document.querySelectorAll('[data-testid=translation-card]').length,
-    status: el.dataset.cardStatus || null,
-    translationId: el.dataset.translationId || null,
-    text: body ? body.textContent || '' : '',
-    rect: { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom, width: rect.width, height: rect.height },
-    body: body
-      ? {
-          scrollTop: body.scrollTop,
-          scrollHeight: body.scrollHeight,
-          clientHeight: body.clientHeight,
-          distance: body.scrollHeight - body.scrollTop - body.clientHeight,
-          center: {
-            x: Math.round(bodyRect.left + bodyRect.width / 2),
-            y: Math.round(bodyRect.top + bodyRect.height / 2),
-          },
-        }
-      : null,
-    at: Date.now(),
-  };
-})()`;
-
-const MEASURE_LINES = `(() => {
-  const page = document.querySelector('[data-page-index]');
-  if (!page) return null;
-  const layer = page.querySelector('.textLayer');
-  if (!layer) return null;
-  const buckets = new Map();
-  for (const span of layer.querySelectorAll('span')) {
-    const rect = span.getBoundingClientRect();
-    if (rect.width < 1 || rect.height < 1) continue;
-    const key = Math.round(rect.top / 3);
-    if (!buckets.has(key)) buckets.set(key, []);
-    buckets.get(key).push({ rect: rect, text: span.textContent || '' });
-  }
-  const lines = Array.from(buckets.values()).map((items) => ({
-    left: Math.min.apply(null, items.map((item) => item.rect.left)),
-    right: Math.max.apply(null, items.map((item) => item.rect.right)),
-    top: Math.min.apply(null, items.map((item) => item.rect.top)),
-    bottom: Math.max.apply(null, items.map((item) => item.rect.bottom)),
-    text: items.map((item) => item.text).join('').replace(/[ ]+/g, ' ').trim(),
-  })).sort((a, b) => a.top - b.top);
-  return { lines: lines, viewport: { width: window.innerWidth, height: window.innerHeight } };
-})()`;
-
 const ACTION_POINT = `(() => {
   const el = document.querySelector('[data-testid=selection-action] button');
   if (!el) return null;
@@ -104,52 +55,34 @@ const ACTION_POINT = `(() => {
   return { x: Math.round(rect.left + rect.width / 2), y: Math.round(rect.top + rect.height / 2) };
 })()`;
 
-const results = [];
+const recorder = createRecorder();
 
-function record(name, pass, detail) {
-  results.push({ name: name, pass: pass, detail: detail });
-  console.log((pass ? 'PASS  ' : 'FAIL  ') + name + ' — ' + detail);
-}
-
-function round(value) {
-  return Math.round(value * 10) / 10;
-}
-
-function describeCard(state) {
-  if (!state || !state.count) return 'no window';
-  return 'status ' + state.status + ', ' + state.text.trim().length + ' chars, body ' + round(state.body.distance) + 'px from bottom';
-}
-
-async function cardState(cdp) {
-  return cdp.evaluate(CARD_STATE);
-}
-
-async function waitForCard(cdp, timeoutMs) {
+async function waitForWindow(cdp, timeoutMs) {
   await cdp.waitFor(
-    "Boolean(document.querySelector('[data-testid=translation-card]'))",
+    "Boolean(document.querySelector('[data-testid=translation-window]'))",
     timeoutMs ?? 15000,
     'translation window',
   );
-  return cardState(cdp);
+  return windowState(cdp);
 }
 
 async function waitForStatus(cdp, status, timeoutMs) {
   await cdp.waitFor(
     `(() => {
-      const el = document.querySelector('[data-testid=translation-card]');
-      return Boolean(el) && el.dataset.cardStatus === ${JSON.stringify(status)};
+      const el = document.querySelector('[data-testid=translation-window]');
+      return Boolean(el) && el.dataset.windowStatus === ${JSON.stringify(status)};
     })()`,
     timeoutMs ?? 20000,
-    'card status ' + status,
+    'window status ' + status,
   );
-  return cardState(cdp);
+  return windowState(cdp);
 }
 
 async function isStatus(cdp, status) {
   return cdp.evaluate(
     `(() => {
-      const el = document.querySelector('[data-testid=translation-card]');
-      return Boolean(el) && el.dataset.cardStatus === ${JSON.stringify(status)};
+      const el = document.querySelector('[data-testid=translation-window]');
+      return Boolean(el) && el.dataset.windowStatus === ${JSON.stringify(status)};
     })()`,
   );
 }
@@ -225,51 +158,14 @@ async function openSample(cdp) {
   );
   await sleep(1400);
 }
-async function selectLine(cdp) {
-  const measured = await cdp.evaluate(MEASURE_LINES);
-  if (!measured) return null;
-  const lines = measured.lines.filter((line) => {
-    if (line.text.length < 20) return false;
-    if (line.top < 150) return false;
-    if (line.bottom > measured.viewport.height - 40) return false;
-    if (line.right - line.left < 140) return false;
-    return true;
-  });
-  if (lines.length === 0) return null;
-  const line = lines[Math.min(1, lines.length - 1)];
-  const y = Math.round((line.top + line.bottom) / 2);
-  const startX = Math.round(line.left + 4);
-  const endX = Math.round(line.left + (line.right - line.left) * 0.7);
-  await cdp.hover(startX, y);
-  await cdp.press(startX, y);
-  await sleep(70);
-  const steps = 7;
-  for (let index = 1; index <= steps; index += 1) {
-    await cdp.move(Math.round(startX + ((endX - startX) * index) / steps), y);
-    await sleep(25);
-  }
-  await cdp.release(endX, y);
-  await sleep(180);
-  try {
-    await cdp.waitFor(
-      "Boolean(document.querySelector('[data-testid=selection-action] button'))",
-      6000,
-      'selection action',
-    );
-  } catch {
-    return null;
-  }
-  return line;
-}
-
 async function translate(cdp) {
   const line = await selectLine(cdp);
   if (!line) return { ok: false, reason: 'no selectable line or action' };
   const action = await cdp.evaluate(ACTION_POINT);
   if (!action) return { ok: false, reason: 'action vanished before clicking' };
   await cdp.click(action.x, action.y);
-  const card = await waitForCard(cdp);
-  return { ok: true, card: card };
+  const win = await waitForWindow(cdp);
+  return { ok: true, window: win };
 }
 
 async function startSampler(cdp, samples) {
@@ -277,7 +173,7 @@ async function startSampler(cdp, samples) {
   const task = (async () => {
     while (running) {
       try {
-        const state = await cardState(cdp);
+        const state = await windowState(cdp);
         if (state.count) samples.push(state);
       } catch {
         // The page may be mid-navigation; skip this sample.
@@ -292,7 +188,7 @@ async function startSampler(cdp, samples) {
 }
 
 async function dragResizeCorner(cdp, targetHeight, targetWidth) {
-  const before = await cardState(cdp);
+  const before = await windowState(cdp);
   if (!before.count) return null;
   const fromX = Math.round(before.rect.right - 5);
   const fromY = Math.round(before.rect.bottom - 5);
@@ -311,7 +207,7 @@ async function dragResizeCorner(cdp, targetHeight, targetWidth) {
   }
   await cdp.release(toX, toY);
   await sleep(250);
-  return cardState(cdp);
+  return windowState(cdp);
 }
 
 async function waitForOverflow(cdp, minOverflow, timeoutMs) {
@@ -380,35 +276,35 @@ async function scenarioAutoFollow(cdp) {
   // mock translation is long enough to overflow by then.
   const shrunk = await dragResizeCorner(cdp, 140, 280);
   if (!shrunk || !shrunk.count) {
-    record('auto-follow', false, 'could not shrink the window');
+    recorder.record('auto-follow', false, 'could not shrink the window');
     return;
   }
   const overflowing = await waitForOverflow(cdp, 40, 8000);
   if (!overflowing) {
-    const state = await cardState(cdp);
-    record(
+    const state = await windowState(cdp);
+    recorder.record(
       'auto-follow',
       false,
       'translation body never overflowed after resizing: ' +
         'scrollHeight ' + (state.body ? state.body.scrollHeight : '?') +
         ', clientHeight ' + (state.body ? state.body.clientHeight : '?') +
-        ', card ' + round(state.rect.width) + ' x ' + round(state.rect.height),
+        ', win ' + round(state.rect.width) + ' x ' + round(state.rect.height),
     );
     return;
   }
   if (!(await isStatus(cdp, 'streaming'))) {
-    record('auto-follow', false, 'stream finished before auto-follow could be checked');
+    recorder.record('auto-follow', false, 'stream finished before auto-follow could be checked');
     return;
   }
 
   // At the bottom: every new token keeps the newest text in view.
-  const followStart = await cardState(cdp);
+  const followStart = await windowState(cdp);
   await sleep(700);
-  const followLater = await cardState(cdp);
+  const followLater = await windowState(cdp);
   const followed =
     followLater.text.trim().length > followStart.text.trim().length &&
     followLater.body.distance <= FOLLOW_DISTANCE;
-  record(
+  recorder.record(
     'auto-follow-keeps-newest-text-visible',
     followed,
     'text ' + followStart.text.trim().length + ' -> ' + followLater.text.trim().length + ' chars, body ' + round(followLater.body.distance) + 'px from bottom',
@@ -417,16 +313,16 @@ async function scenarioAutoFollow(cdp) {
   // Scrolling up stops following: later tokens must not yank the text back.
   await cdp.wheel(followLater.body.center.x, followLater.body.center.y, -260);
   await sleep(300);
-  const scrolled = await cardState(cdp);
+  const scrolled = await windowState(cdp);
   const atBottomAfterWheel = scrolled.body.distance <= FOLLOW_DISTANCE;
   const textWhenScrolled = scrolled.text.trim().length;
   await sleep(700);
-  const afterScroll = await cardState(cdp);
+  const afterScroll = await windowState(cdp);
   const stayed =
     afterScroll.text.trim().length > textWhenScrolled &&
     afterScroll.body.distance > FOLLOW_DISTANCE &&
     Math.abs(afterScroll.body.scrollTop - scrolled.body.scrollTop) <= 4;
-  record(
+  recorder.record(
     'auto-follow-stops-on-scroll-up',
     !atBottomAfterWheel && stayed,
     'after wheel up body is ' + round(scrolled.body.distance) + 'px from bottom; text ' + textWhenScrolled + ' -> ' + afterScroll.text.trim().length + ' chars; scrollTop ' + round(scrolled.body.scrollTop) + ' -> ' + round(afterScroll.body.scrollTop),
@@ -435,15 +331,15 @@ async function scenarioAutoFollow(cdp) {
   // Scrolling back to the bottom resumes following.
   await cdp.wheel(afterScroll.body.center.x, afterScroll.body.center.y, 3000);
   await sleep(350);
-  const bottom = await cardState(cdp);
+  const bottom = await windowState(cdp);
   const textAtBottom = bottom.text.trim().length;
   await sleep(700);
-  const resumed = await cardState(cdp);
+  const resumed = await windowState(cdp);
   const followsAgain =
     bottom.body.distance <= FOLLOW_DISTANCE &&
     resumed.text.trim().length > textAtBottom &&
     resumed.body.distance <= FOLLOW_DISTANCE;
-  record(
+  recorder.record(
     'auto-follow-resumes-at-bottom',
     followsAgain,
     'back at bottom (' + round(bottom.body.distance) + 'px); text ' + textAtBottom + ' -> ' + resumed.text.trim().length + ' chars; body ' + round(resumed.body.distance) + 'px from bottom',
@@ -470,21 +366,21 @@ async function main() {
     await cdp.send('Page.enable');
     await cdp.send('Runtime.enable');
     await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
-      source: PROFILE_SCRIPT,
+      source: MOCK_PROFILE_SCRIPT,
     });
     await cdp.setViewport(VIEWPORT.width, VIEWPORT.height);
 
     await cdp.navigate(SETTINGS_URL);
     const demoState = await selectSlowDemo(cdp);
-    record(
+    recorder.record(
       'demo-slow-seeded',
       demoState === 'slow',
       'dev demo state after re-entering settings: ' + JSON.stringify(demoState),
     );
     if (demoState !== 'slow') {
-      record('stream-timeline', false, 'slow demo state was not accepted');
-      record('token-growth', false, 'slow demo state was not accepted');
-      record('auto-follow', false, 'slow demo state was not accepted');
+      recorder.record('stream-timeline', false, 'slow demo state was not accepted');
+      recorder.record('token-growth', false, 'slow demo state was not accepted');
+      recorder.record('auto-follow', false, 'slow demo state was not accepted');
       return;
     }
 
@@ -493,9 +389,9 @@ async function main() {
 
     const started = await translate(cdp);
     if (!started.ok) {
-      record('stream-timeline', false, started.reason);
-      record('token-growth', false, started.reason);
-      record('auto-follow', false, started.reason);
+      recorder.record('stream-timeline', false, started.reason);
+      recorder.record('token-growth', false, started.reason);
+      recorder.record('auto-follow', false, started.reason);
       return;
     }
 
@@ -515,22 +411,22 @@ async function main() {
     }
 
     const analysis = analyzeTimeline(samples);
-    record(
+    recorder.record(
       'stream-timeline',
       analysis.ordered && analysis.requestingLabelOnly,
       'status timeline ' + analysis.timeline.join(' -> ') + ', requesting showed the waiting label only ' + analysis.requestingLabelOnly,
     );
-    record(
+    recorder.record(
       'token-growth',
       analysis.growths >= 8 && analysis.streamingMs >= 2000,
       analysis.growths + ' growing polls while streaming over ' + Math.round(analysis.streamingMs) + ' ms',
     );
-    record(
+    recorder.record(
       'stream-completes',
       analysis.finalStatus === 'complete' && analysis.finalText.length > 0,
       'final status ' + analysis.finalStatus + ', ' + analysis.finalText.length + ' chars' + (autoFollowError ? ' (' + autoFollowError + ')' : ''),
     );
-    const final = await cardState(cdp);
+    const final = await windowState(cdp);
     if (final.count) {
       await cdp.screenshot(SHOTS + '/streaming-final.png');
     }
@@ -540,9 +436,9 @@ async function main() {
     await sleep(300);
   }
 
-  const failed = results.filter((entry) => !entry.pass);
+  const failed = recorder.results.filter((entry) => !entry.pass);
   console.log('');
-  console.log(results.length - failed.length + '/' + results.length + ' scenarios passed');
+  console.log(recorder.results.length - failed.length + '/' + recorder.results.length + ' scenarios passed');
   console.log('screenshots: ' + SHOTS);
   if (cdp && cdp.consoleLines.length > 0) {
     const exceptions = cdp.consoleLines.filter((line) => line.startsWith('[exception]'));
