@@ -167,7 +167,7 @@ function streamAt(streams: ScriptedStream[], index: number): ScriptedStream {
 describe('translation session', () => {
   it('streams a new translation from requesting to streaming to complete', async () => {
     const { ai, streams } = scriptedAiClient();
-    const session = createTranslationSession({ ai, getContext: () => context() });
+    const session = openSession(ai);
 
     expect(session.getSnapshot().translation).toBeNull();
 
@@ -210,7 +210,7 @@ describe('translation session', () => {
 
   it('supersedes the previous request, aborting it', async () => {
     const { ai, streams } = scriptedAiClient();
-    const session = createTranslationSession({ ai, getContext: () => context() });
+    const session = openSession(ai);
 
     session.start(INPUT);
     session.start({ ...INPUT, text: 'A second selection' });
@@ -254,7 +254,7 @@ describe('translation session', () => {
         return { latencyMs: 0, model: profile.model };
       },
     };
-    const session = createTranslationSession({ ai, getContext: () => context() });
+    const session = openSession(ai);
 
     session.start({ ...INPUT, text: 'First selection' });
     session.start({ ...INPUT, text: 'Second selection' });
@@ -274,7 +274,7 @@ describe('translation session', () => {
 
   it('keeps partial text and classifies a mid-stream failure', async () => {
     const { ai, streams } = scriptedAiClient();
-    const session = createTranslationSession({ ai, getContext: () => context() });
+    const session = openSession(ai);
 
     session.start(INPUT);
     streamAt(streams, 0).send('部分');
@@ -299,7 +299,7 @@ describe('translation session', () => {
 
   it('marks authentication failures as fixable in settings', async () => {
     const { ai, streams } = scriptedAiClient();
-    const session = createTranslationSession({ ai, getContext: () => context() });
+    const session = openSession(ai);
 
     session.start(INPUT);
     streamAt(streams, 0).fail(new ProviderHttpError(401, '{}'));
@@ -333,7 +333,7 @@ describe('translation session', () => {
 
   it('retries the same input after a failure', async () => {
     const { ai, streams } = scriptedAiClient();
-    const session = createTranslationSession({ ai, getContext: () => context() });
+    const session = openSession(ai);
 
     session.start(INPUT);
     streamAt(streams, 0).fail(new ProviderHttpError(500, '{}'));
@@ -368,7 +368,7 @@ describe('translation session', () => {
 
   it('stop aborts the request and keeps the partial translation with a stopped status', async () => {
     const { ai, streams } = scriptedAiClient();
-    const session = createTranslationSession({ ai, getContext: () => context() });
+    const session = openSession(ai);
 
     session.start(INPUT);
     streamAt(streams, 0).send('部分');
@@ -398,7 +398,7 @@ describe('translation session', () => {
 
   it('retries from stopped in the same window, replacing the partial text', async () => {
     const { ai, streams } = scriptedAiClient();
-    const session = createTranslationSession({ ai, getContext: () => context() });
+    const session = openSession(ai);
 
     session.start(INPUT);
     streamAt(streams, 0).send('部分');
@@ -488,7 +488,7 @@ describe('translation session', () => {
 
   it('dismiss closes the surface and aborts the request', () => {
     const { ai, streams } = scriptedAiClient();
-    const session = createTranslationSession({ ai, getContext: () => context() });
+    const session = openSession(ai);
 
     session.start(INPUT);
     session.dismiss();
@@ -500,7 +500,7 @@ describe('translation session', () => {
 
   it('pins and unpins the session mode without touching the content', async () => {
     const { ai, streams } = scriptedAiClient();
-    const session = createTranslationSession({ ai, getContext: () => context() });
+    const session = openSession(ai);
     const RECT = { x: 24, y: 80, width: 360, height: 300 };
 
     session.start(INPUT);
@@ -533,7 +533,7 @@ describe('translation session', () => {
 
   it('remembers the pinned geometry for the session', () => {
     const { ai } = scriptedAiClient();
-    const session = createTranslationSession({ ai, getContext: () => context() });
+    const session = openSession(ai);
     const RECT = { x: 40, y: 60, width: 420, height: 280 };
 
     session.start(INPUT);
@@ -866,7 +866,7 @@ describe('translation session', () => {
 
   it('accepts every intent safely while no translation exists', () => {
     const { ai } = scriptedAiClient();
-    const session = createTranslationSession({ ai, getContext: () => context() });
+    const session = openSession(ai);
 
     expect(() => {
       session.stop();
