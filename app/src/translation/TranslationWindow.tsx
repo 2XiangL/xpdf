@@ -20,18 +20,20 @@ import { useAppStore } from '@/app/store';
 import { notify } from '@/app/notify';
 import { useT, type TFunction } from '@/i18n';
 import type { TranslationContent, TranslationError } from './session';
-import { translationSession, useTranslationSession } from './useTranslationSession';
 import {
+  translationSession,
+  useTranslationSession,
+  viewportSize,
+} from './useTranslationSession';
+import {
+  autoWindowMaxHeight,
   clampWindowRect,
   MIN_WINDOW_HEIGHT,
   MIN_WINDOW_WIDTH,
-  TRANSIENT_WINDOW_MAX_HEIGHT_RATIO,
+  WINDOW_MARGIN,
+  type WindowRect,
   type WindowSize,
 } from './windowGeometry';
-
-function windowViewport(): WindowSize {
-  return { width: window.innerWidth, height: window.innerHeight };
-}
 
 /** Distance from the bottom of the content that still counts as "at the bottom". */
 const FOLLOW_BOTTOM_THRESHOLD = 24;
@@ -50,7 +52,7 @@ function OriginalText({
   return (
     <div className="rounded-sm bg-surface-2 p-2">
       <div className="mb-1 text-[10.5px] font-medium tracking-wide text-ink-3">
-        {t('card.original')}
+        {t('translationWindow.original')}
       </div>
       <div className="max-h-28 overflow-auto whitespace-pre-wrap break-words text-[12px] leading-relaxed text-ink-2">
         {content.input.text}
@@ -77,7 +79,7 @@ function TranslationText({
           data-testid="translation-stopped"
           className="mt-2 rounded-sm bg-surface-2 px-2 py-1 text-[11.5px] text-ink-2"
         >
-          {t('card.stoppedNotice')}
+          {t('translationWindow.stoppedNotice')}
         </div>
       ) : null}
     </div>
@@ -94,12 +96,12 @@ function ErrorNotice({
   const openSettings = useAppStore((state) => state.openSettings);
   return (
     <div className="flex flex-col gap-2 text-[12.5px] leading-relaxed">
-      <div className="font-medium text-danger">{t('card.errorTitle')}</div>
+      <div className="font-medium text-danger">{t('translationWindow.errorTitle')}</div>
       <div className="text-ink-2">{t(`error.${error.kind}`)}</div>
       {error.detail ? (
         <details className="text-[11.5px] text-ink-3">
           <summary className="cursor-pointer select-none">
-            {t('card.error.details')}
+            {t('translationWindow.error.details')}
           </summary>
           <p className="mt-1 max-h-24 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-surface-2 p-1.5 font-mono text-[11px]">
             {error.detail}
@@ -112,14 +114,14 @@ function ErrorNotice({
           className="self-start rounded-sm px-1.5 py-1 text-[11.5px] text-accent hover:bg-accent-soft"
           onClick={() => openSettings('ai')}
         >
-          {t('card.error.openSettings')}
+          {t('translationWindow.error.openSettings')}
         </button>
       ) : null}
     </div>
   );
 }
 
-function CardBody({
+function WindowBody({
   content,
   t,
   showOriginal,
@@ -142,13 +144,13 @@ function CardBody({
     return (
       <div className="flex items-center gap-2 text-[12.5px] text-ink-3">
         {content.status === 'stopped' ? (
-          <span data-testid="translation-stopped">{t('card.stoppedNotice')}</span>
+          <span data-testid="translation-stopped">{t('translationWindow.stoppedNotice')}</span>
         ) : (
           <>
             <Loader2 size={14} className="animate-spin" />
             {content.status === 'requesting'
-              ? t('card.requesting')
-              : t('card.streaming')}
+              ? t('translationWindow.requesting')
+              : t('translationWindow.streaming')}
           </>
         )}
       </div>
@@ -163,7 +165,7 @@ function CardBody({
   );
 }
 
-function CardActions({
+function WindowActions({
   content,
   t,
   showOriginal,
@@ -205,7 +207,7 @@ function CardActions({
         disabled={!content.text}
       >
         {copied ? <Check size={12} /> : <Copy size={12} />}
-        {t('card.copy')}
+        {t('translationWindow.copy')}
       </button>
       <button
         type="button"
@@ -213,7 +215,7 @@ function CardActions({
         data-testid="translation-original"
         onClick={onToggleOriginal}
       >
-        {showOriginal ? t('card.hideOriginal') : t('card.showOriginal')}
+        {showOriginal ? t('translationWindow.hideOriginal') : t('translationWindow.showOriginal')}
       </button>
       {content.status === 'requesting' || content.status === 'streaming' ? (
         <button
@@ -223,7 +225,7 @@ function CardActions({
           onClick={() => translationSession.stop()}
         >
           <Square size={11} />
-          {t('card.stop')}
+          {t('translationWindow.stop')}
         </button>
       ) : null}
       {canRetry ? (
@@ -234,7 +236,7 @@ function CardActions({
           onClick={() => translationSession.retry()}
         >
           <RefreshCw size={11} />
-          {t('card.retry')}
+          {t('translationWindow.retry')}
         </button>
       ) : null}
       <div className="flex-1" />
@@ -261,15 +263,27 @@ export function TranslationWindow() {
   const rootRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const followingRef = useRef(true);
+  const translationId = content?.id ?? null;
+
+  /** The rendered window size, falling back to the session rect before layout. */
+  const measureWindow = (rect: WindowRect): WindowSize => {
+    const measured = rootRef.current?.getBoundingClientRect();
+    return measured
+      ? { width: measured.width, height: measured.height }
+      : { width: rect.width, height: rect.height };
+  };
 
   useEffect(() => {
     setShowOriginal(false);
     // A new translation starts following the newest text again.
     followingRef.current = true;
-    // A new translation replaces a transient window with a fresh auto-sized
-    // one; a pinned stage keeps the size the reader gave it.
-    if (snapshot.mode === 'transient') setManuallySized(false);
-  }, [content?.id]);
+  }, [translationId]);
+
+  useEffect(() => {
+    // Closing the window forgets a manual size. Replacing the content keeps
+    // the explicit size the reader chose until the window is closed.
+    if (!translationId) setManuallySized(false);
+  }, [translationId]);
 
   // While streaming, follow the newest text but only while the reader is at
   // the bottom of the content. A scroll or wheel up stops following; scrolling
@@ -325,15 +339,9 @@ export function TranslationWindow() {
     const onResize = () => {
       const current = translationSession.getSnapshot();
       if (!current.translation || !current.rect) return;
-      const root = rootRef.current;
-      const measured = root?.getBoundingClientRect();
       const next = clampWindowRect(
-        {
-          ...current.rect,
-          width: measured?.width ?? current.rect.width,
-          height: measured?.height ?? current.rect.height,
-        },
-        windowViewport(),
+        { ...current.rect, ...measureWindow(current.rect) },
+        viewportSize(),
       );
       if (
         next.x !== current.rect.x ||
@@ -350,18 +358,11 @@ export function TranslationWindow() {
 
   const pinWindow = () => {
     const rect = translationSession.getSnapshot().rect;
-    const root = rootRef.current;
-    if (rect && root) {
-      // The transient window may be auto-sized to its content; pin it at the
-      // size it is actually rendered so pinning never resizes it.
-      const measured = root.getBoundingClientRect();
-      translationSession.setRect({
-        x: rect.x,
-        y: rect.y,
-        width: measured.width,
-        height: measured.height,
-      });
-    }
+    if (!rect) return;
+    // The transient window may be auto-sized to its content; pin it at the
+    // size it is actually rendered. A remembered pinned geometry is applied by
+    // the session when this is a later pin session.
+    translationSession.setRect({ ...rect, ...measureWindow(rect) });
     translationSession.pin();
   };
 
@@ -369,10 +370,9 @@ export function TranslationWindow() {
     if (event.button !== 0) return;
     if ((event.target as HTMLElement).closest('button')) return;
     const rect = translationSession.getSnapshot().rect;
-    const root = rootRef.current;
-    if (!rect || !root) return;
+    if (!rect) return;
     event.preventDefault();
-    const measured = root.getBoundingClientRect();
+    const measured = measureWindow(rect);
     const startX = event.clientX;
     const startY = event.clientY;
 
@@ -385,7 +385,7 @@ export function TranslationWindow() {
             width: measured.width,
             height: measured.height,
           },
-          windowViewport(),
+          viewportSize(),
         ),
       );
     };
@@ -402,11 +402,10 @@ export function TranslationWindow() {
   const startResize = (event: ReactPointerEvent<HTMLElement>) => {
     if (event.button !== 0) return;
     const rect = translationSession.getSnapshot().rect;
-    const root = rootRef.current;
-    if (!rect || !root) return;
+    if (!rect) return;
     event.preventDefault();
     event.stopPropagation();
-    const measured = root.getBoundingClientRect();
+    const measured = measureWindow(rect);
     const startX = event.clientX;
     const startY = event.clientY;
     const startWidth = measured.width;
@@ -414,14 +413,14 @@ export function TranslationWindow() {
     setManuallySized(true);
 
     const onMove = (moveEvent: PointerEvent) => {
-      const viewport = windowViewport();
+      const viewport = viewportSize();
       const maxWidth = Math.max(
         MIN_WINDOW_WIDTH,
-        viewport.width - rect.x - 8,
+        viewport.width - rect.x - WINDOW_MARGIN,
       );
       const maxHeight = Math.max(
         MIN_WINDOW_HEIGHT,
-        viewport.height - rect.y - 8,
+        viewport.height - rect.y - WINDOW_MARGIN,
       );
       const width = Math.min(
         Math.max(startWidth + moveEvent.clientX - startX, MIN_WINDOW_WIDTH),
@@ -447,10 +446,11 @@ export function TranslationWindow() {
 
   const rect = snapshot.rect;
   const autoSize = !isPinned && !manuallySized;
-  const maxAutoHeight = Math.max(
-    MIN_WINDOW_HEIGHT,
-    Math.round(window.innerHeight * TRANSIENT_WINDOW_MAX_HEIGHT_RATIO),
-  );
+  // Content growth is capped by the space below the window, so the footer and
+  // resize handle never leave the app window.
+  const maxAutoHeight = autoSize
+    ? autoWindowMaxHeight(rect, viewportSize())
+    : undefined;
   const style: CSSProperties = {
     position: 'fixed',
     left: rect.x,
@@ -464,9 +464,9 @@ export function TranslationWindow() {
   return (
     <div
       ref={rootRef}
-      data-testid="translation-card"
-      data-card-status={content.status}
-      data-card-mode={snapshot.mode}
+      data-testid="translation-window"
+      data-window-status={content.status}
+      data-window-mode={snapshot.mode}
       data-translation-id={content.id}
       className="flex flex-col overflow-hidden rounded-md border border-line bg-surface shadow-card"
       style={style}
@@ -474,30 +474,30 @@ export function TranslationWindow() {
       <div
         data-testid="translation-window-header"
         className="flex cursor-move select-none items-center gap-2 overflow-hidden border-b border-line bg-surface-2 px-2.5 py-1.5"
-        title={t('card.dragHint')}
+        title={t('translationWindow.dragHint')}
         onPointerDown={startDrag}
       >
         <Languages size={13} className="shrink-0 text-accent" />
         <span className="truncate whitespace-nowrap text-[12px] font-semibold text-ink">
-          {isPinned ? t('card.pinnedTitle') : t('card.title')}
+          {isPinned ? t('translationWindow.pinnedTitle') : t('translationWindow.title')}
         </span>
         <span className="shrink-0 whitespace-nowrap rounded-sm bg-accent-soft px-1.5 py-0.5 text-[10.5px] text-accent">
           {languageLabel(t, content.targetLanguage)}
         </span>
         {content.status === 'stopped' ? (
           <span className="shrink-0 whitespace-nowrap rounded-sm bg-surface-3 px-1.5 py-0.5 text-[10.5px] text-ink-2">
-            {t('card.stopped')}
+            {t('translationWindow.stopped')}
           </span>
         ) : null}
         {content.profileName ? (
           <span
             className="min-w-0 flex-1 truncate text-right text-[10.5px] text-ink-3"
-            title={t('card.provider', {
+            title={t('translationWindow.provider', {
               name: content.profileName,
               model: content.model,
             })}
           >
-            {t('card.provider', {
+            {t('translationWindow.provider', {
               name: content.profileName,
               model: content.model,
             })}
@@ -519,8 +519,8 @@ export function TranslationWindow() {
               pinWindow();
             }
           }}
-          title={isPinned ? t('card.unpinHint') : t('card.pinHint')}
-          aria-label={isPinned ? t('card.unpin') : t('card.pin')}
+          title={isPinned ? t('translationWindow.unpinHint') : t('translationWindow.pinHint')}
+          aria-label={isPinned ? t('translationWindow.unpin') : t('translationWindow.pin')}
         >
           {isPinned ? <PinOff size={12} /> : <Pin size={12} />}
         </button>
@@ -529,8 +529,8 @@ export function TranslationWindow() {
           className={headerButtonClass}
           data-testid="translation-close"
           onClick={() => translationSession.dismiss()}
-          title={t('card.closeHint')}
-          aria-label={t('card.close')}
+          title={t('translationWindow.closeHint')}
+          aria-label={t('translationWindow.close')}
         >
           <X size={12} />
         </button>
@@ -542,9 +542,9 @@ export function TranslationWindow() {
         onScroll={handleBodyScroll}
         onWheel={handleBodyWheel}
       >
-        <CardBody content={content} t={t} showOriginal={showOriginal} />
+        <WindowBody content={content} t={t} showOriginal={showOriginal} />
       </div>
-      <CardActions
+      <WindowActions
         content={content}
         t={t}
         showOriginal={showOriginal}
@@ -553,7 +553,7 @@ export function TranslationWindow() {
       <div
         data-testid="translation-window-resize"
         className="absolute bottom-0 right-0 flex h-4 w-4 cursor-nwse-resize items-end justify-end"
-        title={t('card.resizeHint')}
+        title={t('translationWindow.resizeHint')}
         onPointerDown={startResize}
       >
         <svg

@@ -5,6 +5,12 @@ import {
   createTranslationSession,
   type TranslationSessionSnapshot,
 } from './session';
+import type { WindowSize } from './windowGeometry';
+
+/** The app window in viewport pixels; the session and the window share it. */
+export function viewportSize(): WindowSize {
+  return { width: window.innerWidth, height: window.innerHeight };
+}
 
 /**
  * The app-wide translation session: the single source of truth for the
@@ -20,10 +26,7 @@ export const translationSession = createTranslationSession({
       contextMode: settings.contextMode,
     };
   },
-  getViewport: () => ({
-    width: window.innerWidth,
-    height: window.innerHeight,
-  }),
+  getViewport: viewportSize,
 });
 
 // The session publishes every delta and every drag/resize intent; the window
