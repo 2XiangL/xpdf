@@ -39,6 +39,7 @@ export function SelectionAction({
     <div
       ref={ref}
       data-testid="selection-action"
+      data-selection-action-surface=""
       data-side={placement.side}
       className="absolute z-30 flex items-center gap-1 rounded-md border border-line bg-surface px-1 py-1 shadow-card"
       style={{ left: placement.left, top: placement.top }}

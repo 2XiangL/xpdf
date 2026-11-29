@@ -16,8 +16,7 @@ import { PageView, type PageDimensions } from './PageView';
 import { Sidebar } from './Sidebar';
 import { FindBar } from './FindBar';
 import { SelectionAction } from './SelectionAction';
-import { readSelection, clearDomSelection, type PendingSelection } from './selection';
-import { resolveSelectionActionPlacement } from './selectionPlacement';
+import { useSelectionAction } from './useSelectionAction';
 import { useReaderStore } from './store';
 import { useRecentsStore } from '@/recents/store';
 import { useT } from '@/i18n';
@@ -54,14 +53,24 @@ export function ReaderView() {
   const [document_, setDocument] = useState<PDFDocumentProxy | null>(null);
   const [dimensions, setDimensions] = useState<PageDimensions[]>([]);
   const [containerSize, setContainerSize] = useState({ width: 0, height: 0 });
-  const [selection, setSelection] = useState<PendingSelection | null>(null);
-  const [scrollPosition, setScrollPosition] = useState({ left: 0, top: 0 });
-  const [actionSize, setActionSize] = useState({ width: 96, height: 32 });
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [findOpen, setFindOpen] = useState(false);
   const [pageInput, setPageInput] = useState('1');
 
   const docId = activeTab?.docId ?? null;
+  const {
+    selection,
+    placement: actionPlacement,
+    measureAction: handleActionMeasure,
+    clear: clearSelection,
+    anchor: selectionAnchor,
+  } = useSelectionAction({
+    docId,
+    contentRef,
+    scrollerRef: scrollRef,
+    paneRef,
+    viewport: containerSize,
+  });
 
   useEffect(() => {
     if (tabs.length === 0 && useAppStore.getState().route === 'reader') {
@@ -149,16 +158,14 @@ export function ReaderView() {
     // stays with the reading session. It also clears a selection from the
     // document that is no longer active.
     translationSession.documentChanged();
-    setSelection(null);
-    clearDomSelection();
-  }, [activeTabId]);
+    clearSelection();
+  }, [activeTabId, clearSelection]);
 
   useEffect(() => {
     // A zoom or fit-width reflow rebuilds the text layer, so any range in it is
     // stale. The floating window is viewport-fixed and is left untouched.
-    setSelection(null);
-    clearDomSelection();
-  }, [scale, zoomMode]);
+    clearSelection();
+  }, [scale, zoomMode, clearSelection]);
 
   useEffect(() => {
     if (!activeTab) return;
@@ -215,12 +222,6 @@ export function ReaderView() {
   const handleScroll = useCallback(() => {
     const container = scrollRef.current;
     if (!container) return;
-    // Scrolling only repositions the selection action; it never dismisses it.
-    setScrollPosition((current) =>
-      current.left === container.scrollLeft && current.top === container.scrollTop
-        ? current
-        : { left: container.scrollLeft, top: container.scrollTop },
-    );
     if (!activeTab || pageOffsets.length === 0 || suppressScrollSync.current) return;
     if (positionedTabRef.current !== activeTab.id) return;
     const scrollTop = container.scrollTop - CONTENT_PADDING + 80;
@@ -235,123 +236,18 @@ export function ReaderView() {
     }
   }, [activeTab, pageOffsets, updateTab]);
 
-  // Re-snapshot the live selection whenever it changes outside a drag. While a
-  // pointer drag is in flight the action stays hidden; it appears once the drag
-  // settles, when the selection sentinel has finished its work.
-  useEffect(() => {
-    if (!docId) return;
-    const content = contentRef.current;
-    const scroller = scrollRef.current;
-    if (!content || !scroller) return;
-    let pointerDown = false;
-    let timer = 0;
-    const snapshot = () => {
-      setSelection(readSelection(content, docId, scroller));
-    };
-    const schedule = () => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(snapshot, 0);
-    };
-    const onPointerDown = (event: PointerEvent) => {
-      pointerDown = true;
-      const target = event.target;
-      if (
-        target instanceof Element &&
-        target.closest('[data-testid="selection-action"]')
-      ) {
-        return;
-      }
-      // Hidden while a drag runs; the pointerup snapshot brings it back.
-      setSelection(null);
-    };
-    const onPointerEnd = () => {
-      pointerDown = false;
-      schedule();
-    };
-    const onPointerMove = (event: PointerEvent) => {
-      // A release outside the window never reaches us as a pointerup.
-      if (pointerDown && event.buttons === 0) onPointerEnd();
-    };
-    const onSelectionChange = () => {
-      if (!pointerDown) schedule();
-    };
-    const onKeyUp = () => {
-      if (!pointerDown) schedule();
-    };
-    document.addEventListener('pointerdown', onPointerDown, true);
-    document.addEventListener('pointermove', onPointerMove, true);
-    document.addEventListener('pointerup', onPointerEnd, true);
-    document.addEventListener('pointercancel', onPointerEnd, true);
-    document.addEventListener('selectionchange', onSelectionChange);
-    document.addEventListener('keyup', onKeyUp);
-    window.addEventListener('blur', onPointerEnd);
-    // An app-window resize reflows the page under the selection without
-    // rebuilding the text layer, so re-measure the end rect on resize.
-    const resizeObserver =
-      typeof ResizeObserver === 'undefined'
-        ? null
-        : new ResizeObserver(() => {
-            if (!pointerDown) schedule();
-          });
-    resizeObserver?.observe(scroller);
-    return () => {
-      window.clearTimeout(timer);
-      resizeObserver?.disconnect();
-      document.removeEventListener('pointerdown', onPointerDown, true);
-      document.removeEventListener('pointermove', onPointerMove, true);
-      document.removeEventListener('pointerup', onPointerEnd, true);
-      document.removeEventListener('pointercancel', onPointerEnd, true);
-      document.removeEventListener('selectionchange', onSelectionChange);
-      document.removeEventListener('keyup', onKeyUp);
-      window.removeEventListener('blur', onPointerEnd);
-    };
-  }, [docId]);
-
-  const actionPlacement = useMemo(() => {
-    if (!selection) return null;
-    return resolveSelectionActionPlacement({
-      endRect: selection.endRect,
-      viewport: containerSize,
-      scroll: scrollPosition,
-      action: actionSize,
-    });
-  }, [selection, containerSize, scrollPosition, actionSize]);
-
-  const handleActionMeasure = useCallback(
-    (size: { width: number; height: number }) => {
-      setActionSize((current) =>
-        current.width === size.width && current.height === size.height
-          ? current
-          : size,
-      );
-    },
-    [],
-  );
-
   const translateSelection = useCallback(() => {
     if (!selection || !activeTab) return;
-    // The action is positioned inside the reader pane; the window lives in
-    // viewport coordinates, so translate the action's on-screen position.
-    const paneRect = paneRef.current?.getBoundingClientRect() ?? null;
     translationSession.start({
       text: selection.text,
       paragraph: selection.spansPages ? null : selection.paragraph,
       pageIndex: selection.pageIndex,
       spansPages: selection.spansPages,
       title: activeTab.title,
-      anchor:
-        actionPlacement && paneRect
-          ? {
-              left: paneRect.left + actionPlacement.left,
-              top: paneRect.top + actionPlacement.top,
-              width: actionSize.width,
-              height: actionSize.height,
-            }
-          : null,
+      anchor: selectionAnchor(),
     });
-    setSelection(null);
-    clearDomSelection();
-  }, [selection, activeTab, actionPlacement, actionSize]);
+    clearSelection();
+  }, [selection, activeTab, selectionAnchor, clearSelection]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -390,13 +286,12 @@ export function ReaderView() {
         return;
       }
       if (event.key === 'Escape' && selection) {
-        setSelection(null);
-        clearDomSelection();
+        clearSelection();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [translateSelection, selection, scrollToPage]);
+  }, [translateSelection, selection, scrollToPage, clearSelection]);
 
   const handleOpen = async () => {
     try {
