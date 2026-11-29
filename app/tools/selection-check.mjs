@@ -43,6 +43,8 @@
 //                        the keyboard and opens the same window.
 //  15 backward-drag-action  dragging upward puts the action at the focus (the
 //                        upper line where the drag finished), not the anchor.
+//  16 chrome-selection-ignored  a selection that reaches into the translation
+//                        window raises no action.
 //
 // Env: XPDF_URL (only this page instead of both samples), XPDF_READY,
 //      XPDF_CDP_PORT (default 9415), XPDF_STEP (px per mouse move, default 10),
@@ -756,6 +758,100 @@ async function scenarioBackwardDragAction(cdp) {
   return ok;
 }
 
+/**
+ * Story 8: a selection that reaches into the translation window is chrome, not
+ * a PDF selection, so no action may appear. A pinned stage is used because the
+ * transient window dismisses on the outside pointer-down that would start such
+ * a drag; the range itself still starts in real page text.
+ */
+async function scenarioChromeSelectionIgnored(cdp) {
+  await resetReader(cdp);
+  await dragAcrossLines(cdp, { span: 1 });
+  let action = null;
+  try {
+    action = await waitForAction(cdp);
+  } catch {
+    action = null;
+  }
+  if (!action) {
+    recorder.record('chrome-selection-ignored', false, 'no action to open the translation window');
+    return false;
+  }
+  await cdp.evaluate(`(() => {
+    document.querySelector('[data-testid="selection-action"] button')?.click();
+    return true;
+  })()`);
+  try {
+    await cdp.waitFor(
+      "Boolean(document.querySelector('[data-testid=\"translation-window\"]'))",
+      8000,
+      'translation window',
+    );
+  } catch {
+    recorder.record('chrome-selection-ignored', false, 'translation window did not open');
+    return false;
+  }
+  // Pin the stage so the window is real app chrome that may stay while the
+  // reader is used elsewhere; a transient window would already be dismissed.
+  await cdp.evaluate("document.querySelector('[data-testid=\"translation-pin\"]')?.click()");
+  await sleep(250);
+  const setup = await cdp.evaluate(`(() => {
+    const page = document.querySelector('[data-page-index="0"]');
+    const layer = page ? page.querySelector('.textLayer') : null;
+    const pageText = layer
+      ? [...layer.querySelectorAll('span')].find(
+          (entry) => (entry.textContent ?? '').trim().length > 4 && entry.firstChild,
+        )
+      : null;
+    const win = document.querySelector('[data-testid="translation-window"]');
+    const winText = win
+      ? [...win.querySelectorAll('span, div, p')].find(
+          (entry) => entry.firstChild?.nodeType === 3 && (entry.textContent ?? '').trim().length > 0,
+        )
+      : null;
+    if (!pageText || !winText || !pageText.firstChild) return null;
+    const range = document.createRange();
+    range.setStart(pageText.firstChild, 0);
+    range.setEnd(winText.firstChild, 1);
+    const selection = window.getSelection();
+    selection.removeAllRanges();
+    selection.addRange(range);
+    const pageOf = (node) => {
+      let element = node.nodeType === 1 ? node : node.parentElement;
+      while (element && element.dataset?.pageIndex === undefined) element = element.parentElement;
+      return element ? Number(element.dataset.pageIndex) : null;
+    };
+    return {
+      len: selection.toString().trim().length,
+      startPage: pageOf(range.startContainer),
+      endPage: pageOf(range.endContainer),
+      window: Boolean(win),
+    };
+  })()`);
+  if (!setup) {
+    recorder.record('chrome-selection-ignored', false, 'no page text or window text to select across');
+    return false;
+  }
+  await sleep(300);
+  let shown = null;
+  try {
+    shown = await waitForAction(cdp, 1500);
+  } catch {
+    shown = null;
+  }
+  const ok = shown === null;
+  recorder.record(
+    'chrome-selection-ignored',
+    ok,
+    `selection ${setup.len} chars, pages ${setup.startPage}->${setup.endPage} into the pinned window; action ${shown ? 'shown (should be hidden)' : 'hidden'}`,
+  );
+  await cdp.evaluate(
+    "window.getSelection()?.removeAllRanges(); document.querySelector('[data-testid=translation-close]')?.click()",
+  );
+  await sleep(200);
+  return ok;
+}
+
 async function runDocument(cdp, { name, url }) {
   documentName = name;
   recorder.setPrefix(name);
@@ -979,6 +1075,7 @@ async function runDocument(cdp, { name, url }) {
   await scenarioTranslateConsumes(cdp);
   await scenarioTranslateShortcut(cdp);
   await scenarioBackwardDragAction(cdp);
+  await scenarioChromeSelectionIgnored(cdp);
   documentName = '';
   recorder.setPrefix('');
 }

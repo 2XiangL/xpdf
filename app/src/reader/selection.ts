@@ -96,7 +96,9 @@ export function readSelection(
   const range = selection.getRangeAt(0);
   const startPage = closestPage(range.startContainer, content);
   const endPage = closestPage(range.endContainer, content);
-  if (!startPage) return null;
+  // A selection must stay inside the PDF text layers at both ends: a drag that
+  // ends in the sidebar, toolbar or translation window is chrome, not text.
+  if (!startPage || !endPage) return null;
 
   const startIndex = Number(startPage.dataset.pageIndex ?? '0');
   const spansPages = startPage !== endPage;
