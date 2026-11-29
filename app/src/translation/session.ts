@@ -12,21 +12,15 @@ import {
   type TranslationRequest,
 } from './service';
 import {
+  clampWindowRect,
   defaultPinnedWindowRect,
   resolveTransientWindowRect,
+  type WindowAnchor,
   type WindowRect,
   type WindowSize,
 } from './windowGeometry';
 
 export type { WindowRect } from './windowGeometry';
-
-/** The selection action's on-screen rect, in viewport coordinates. */
-export interface TranslationAnchor {
-  left: number;
-  top: number;
-  width: number;
-  height: number;
-}
 
 export interface TranslationInput {
   text: string;
@@ -34,7 +28,8 @@ export interface TranslationInput {
   pageIndex: number;
   spansPages: boolean;
   title: string;
-  anchor: TranslationAnchor | null;
+  /** The selection action's on-screen rect, in viewport coordinates. */
+  anchor: WindowAnchor | null;
 }
 
 export type TranslationStatus =
@@ -183,21 +178,28 @@ export function createTranslationSession(
   /**
    * The window geometry for the translation about to start. A new translation
    * keeps the pinned stage's geometry; a transient window opens at the action
-   * that started it. Retry keeps whatever geometry the window already has.
+   * that started it but keeps the explicit size the reader gave it until the
+   * window is closed. Retry keeps whatever geometry the window already has.
    */
   const placeWindow = (
     input: TranslationInput,
     keepGeometry: boolean,
   ): WindowRect => {
+    const viewport = currentViewport();
     if (snapshot.mode === 'pinned') {
-      return (
-        snapshot.rect ??
-        snapshot.pinnedRect ??
-        defaultPinnedWindowRect(currentViewport())
-      );
+      return snapshot.pinnedRect ?? defaultPinnedWindowRect(viewport);
     }
     if (keepGeometry && snapshot.rect) return snapshot.rect;
-    return resolveTransientWindowRect(input.anchor, currentViewport());
+    const opening = resolveTransientWindowRect(input.anchor, viewport);
+    if (!snapshot.rect) return opening;
+    return clampWindowRect(
+      {
+        ...opening,
+        width: snapshot.rect.width,
+        height: snapshot.rect.height,
+      },
+      viewport,
+    );
   };
 
   const begin = (
@@ -252,15 +254,13 @@ export function createTranslationSession(
 
   const pin = (): void => {
     if (!snapshot.translation) return;
-    // Pinning never moves the window; it records the current geometry as the
-    // pinned stage's remembered geometry for the session.
-    const rect = snapshot.rect ?? snapshot.pinnedRect ?? defaultPinnedWindowRect(currentViewport());
-    publish({
-      ...snapshot,
-      mode: 'pinned',
-      rect,
-      pinnedRect: snapshot.rect ?? snapshot.pinnedRect ?? rect,
-    });
+    // The first pin keeps the window where it is and remembers that geometry;
+    // a later pin session reopens the pinned stage at the remembered geometry.
+    const rect =
+      snapshot.pinnedRect ??
+      snapshot.rect ??
+      defaultPinnedWindowRect(currentViewport());
+    publish({ ...snapshot, mode: 'pinned', rect, pinnedRect: rect });
   };
 
   const unpin = (): void => {

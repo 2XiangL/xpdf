@@ -546,6 +546,49 @@ describe('translation session', () => {
     expect(session.getSnapshot().pinnedRect).toEqual(RECT);
   });
 
+  it('reopens a later pin session at the remembered pinned geometry', () => {
+    const { ai } = scriptedAiClient();
+    const session = openSession(ai);
+    const REMEMBERED = { x: 120, y: 90, width: 420, height: 280 };
+
+    session.start(INPUT);
+    session.pin();
+    session.setRect(REMEMBERED);
+    session.dismiss();
+    expect(session.getSnapshot().pinnedRect).toEqual(REMEMBERED);
+
+    // A new translation opens transient at its action; pinning ends the later
+    // pin session at the geometry the reader last gave the pinned stage.
+    session.start({ ...INPUT, text: 'A later selection' });
+    expect(session.getSnapshot().mode).toBe('transient');
+    session.pin();
+    expect(session.getSnapshot()).toMatchObject({
+      mode: 'pinned',
+      rect: REMEMBERED,
+      pinnedRect: REMEMBERED,
+    });
+  });
+
+  it('keeps the transient window size when a new translation replaces the content', () => {
+    const { ai } = scriptedAiClient();
+    const session = openSession(ai);
+    const RESIZED = { x: 8, y: 146, width: 520, height: 300 };
+
+    session.start(INPUT);
+    // The window reports the geometry of a resize as an explicit rect.
+    session.setRect(RESIZED);
+    session.start({
+      ...INPUT,
+      text: 'The next passage',
+      anchor: { left: 600, top: 500, width: 100, height: 16 },
+    });
+
+    const rect = session.getSnapshot().rect;
+    expect(rect).toMatchObject({ width: 520, height: 300 });
+    expect(rect?.y).toBeGreaterThanOrEqual(0);
+    expect((rect?.y ?? 0) + (rect?.height ?? 0)).toBeLessThanOrEqual(VIEWPORT.height);
+  });
+
   it('opens each new transient translation near the action that started it', () => {
     const { ai } = scriptedAiClient();
     const session = openSession(ai);
@@ -695,8 +738,15 @@ describe('translation session', () => {
     expect(session.getSnapshot().rect).toEqual(RECT);
     expect(session.getSnapshot().pinnedRect).toEqual(RECT);
 
+    // A new translation opens at its action but keeps the explicit size the
+    // reader gave the window; the pinned geometry is remembered for later.
     session.start({ ...INPUT, text: 'Another selection' });
-    expect(session.getSnapshot().rect).toEqual(transientRect);
+    expect(session.getSnapshot().rect).toEqual({
+      x: transientRect.x,
+      y: transientRect.y,
+      width: RECT.width,
+      height: RECT.height,
+    });
     expect(session.getSnapshot().pinnedRect).toEqual(RECT);
   });
 
