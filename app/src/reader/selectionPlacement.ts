@@ -104,10 +104,10 @@ export function resolveSelectionActionPlacement(
   const endRight = endRect.right - scroll.left;
 
   const roomBelow = viewport.height - endBottom;
+  // Flip above only when the action plus the viewport margin cannot fit below;
+  // the clamp absorbs the squeezed gap in the narrow band.
   const side: SelectionActionPlacement['side'] =
-    roomBelow >= SELECTION_ACTION_GAP + action.height + SELECTION_ACTION_MARGIN
-      ? 'below'
-      : 'above';
+    roomBelow >= action.height + SELECTION_ACTION_MARGIN ? 'below' : 'above';
 
   const preferredTop =
     side === 'below'

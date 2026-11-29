@@ -47,11 +47,21 @@ describe('resolveSelectionActionPlacement', () => {
 
   it('flips above the end line when the space below it is too small for the action', () => {
     // The end line's bottom is 676, only 24 px from the viewport bottom: less
-    // than the action height (32) plus the gap (8) and margin (8).
+    // than the action height (32) plus the viewport margin (8).
     expect(place(line(660, 300, 420))).toEqual({
       left: 320,
       top: 660 - SELECTION_ACTION_GAP - ACTION.height,
       side: 'above',
+    });
+  });
+
+  it('stays below when the action and its margin still fit under the selection', () => {
+    // 44 px below the end line fits the 32 px action plus the 8 px viewport
+    // margin, so the action stays below and the clamp absorbs the squeezed gap.
+    expect(place(line(640, 300, 420))).toEqual({
+      left: 320,
+      top: VIEWPORT.height - ACTION.height - 8,
+      side: 'below',
     });
   });
 
