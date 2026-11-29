@@ -1,6 +1,6 @@
 # Spec — Selection action and the floating translation window
 
-**Status:** Implemented — automated and browser acceptance evidence recorded 2026-11-29; the manual real-DeepSeek desktop check remains outstanding as the user's merge gate.
+**Status:** Implemented and merged to `main` (2026-11-29) — automated and browser acceptance recorded, and the manual real-DeepSeek desktop check passed.
 **Date:** 2026-11-28
 **Working title:** XPDF
 **Supersedes in part:** spec 0001 (AI-first PDF reader MVP) — the selection action, translation surface, pin/unpin rules, cancelled-state handling, zoom/text-layer behaviour and streaming transport.
@@ -193,7 +193,7 @@ Three seams, extending the seams already established by spec 0001. No other unit
 
 **Acceptance evidence before merge:** the unit suite green (existing tests plus the new session, transport and placement tests); typecheck and production build; the extended Chrome selection harness green on both sample documents; the browser window/streaming walkthrough green; a desktop run against the local mock provider showing token-by-token growth and no false 30-second cap; and a manual desktop check with the real DeepSeek key covering the action while scrolling, streaming, pinning across a second translation, close/unpin and partial-stop behaviour. Spec 0001 and the project README updated so the documented behaviour matches.
 
-**Acceptance status recorded for ticket 05 (2026-11-29).** The unit suite (89 tests across 8 files), typecheck, production build, the selection harness (28/28 on both sample documents), the window harness (28/28), the streaming harness (7/7) and the 20-state review capture are recorded in `app/README.md`; the desktop Electron + local mock-provider fast/slow evidence comes from ticket 04. The manual real-DeepSeek desktop check remains outstanding as the user's post-integration merge gate. The review follow-up re-ran the gates after the fixes: 95 unit tests in 9 files, the selection harness at 30/30 and the window harness at 32/32; the streaming harness stayed at 7/7.
+**Acceptance status recorded for ticket 05 (2026-11-29).** The unit suite (95 tests across 9 files), typecheck, production build, the selection harness (30/30 on both sample documents), the window harness (32/32), the streaming harness (7/7) and the 20-state review capture are recorded in `app/README.md`; the desktop Electron + local mock-provider fast/slow evidence comes from ticket 04. The manual real-DeepSeek desktop check passed on 2026-11-29, and `main` was fast-forwarded to the integration branch.
 
 ## Out of Scope
 

@@ -30,7 +30,7 @@ Automated and browser evidence recorded on 2026-11-29:
 
 The DeepSeek preset defaults to `deepseek-flash`, the current model id returned by the API. OpenAI Responses and Anthropic Messages are covered by fixtures and share the same transport path, but have not been exercised against live endpoints.
 
-**Outstanding merge gate:** the manual desktop check with a real DeepSeek key on the new surface — selection action while scrolling, token-by-token streaming, pinning across a second translation, close/unpin, and partial Stop — is not recorded as done. It is the user's post-integration gate, not an automated result.
+**Acceptance:** the manual desktop check with a real DeepSeek key on the new surface — selection action while scrolling, token-by-token streaming, pinning across a second translation, close/unpin, and partial Stop — passed on 2026-11-29; `main` now points at this revision.
 
 ## Commands
 
@@ -118,7 +118,7 @@ The reader renders `pdfjsLib.TextLayer` directly and installs the sentinel itsel
 
 ## Known gaps and deviations
 
-- **Live-endpoint coverage:** the MVP card flow was verified against DeepSeek; OpenAI Responses and Anthropic Messages remain fixture-tested (same transport path). The floating-window revision still needs the manual real-DeepSeek check described above.
+- **Live-endpoint coverage:** the MVP card flow was verified against DeepSeek; OpenAI Responses and Anthropic Messages remain fixture-tested (same transport path). The floating-window revision's manual real-DeepSeek check passed on 2026-11-29.
 - **Find is page-level:** it counts pages containing a match and highlights matches on the navigated page, rather than counting every occurrence across the document.
 - **Drag-and-drop is wired on Home** only; the reader accepts the open-file dialog.
 - **Accessibility:** keyboard reachability, Escape handling, labelled controls and focus rings are implemented; focus is not programmatically moved into the translation window and completion is not announced through an `aria-live` region.
