@@ -825,7 +825,6 @@ async function scenarioChromeSelectionIgnored(cdp) {
       len: selection.toString().trim().length,
       startPage: pageOf(range.startContainer),
       endPage: pageOf(range.endContainer),
-      window: Boolean(win),
     };
   })()`);
   if (!setup) {
@@ -839,11 +838,15 @@ async function scenarioChromeSelectionIgnored(cdp) {
   } catch {
     shown = null;
   }
-  const ok = shown === null;
+  const ok =
+    setup.len > 0 &&
+    setup.startPage === 0 &&
+    setup.endPage === null &&
+    shown === null;
   recorder.record(
     'chrome-selection-ignored',
     ok,
-    `selection ${setup.len} chars, pages ${setup.startPage}->${setup.endPage} into the pinned window; action ${shown ? 'shown (should be hidden)' : 'hidden'}`,
+    `selection ${setup.len} chars, pages ${setup.startPage}->${setup.endPage} into the pinned window (scripted range); action ${shown ? 'shown (should be hidden)' : 'hidden'}`,
   );
   await cdp.evaluate(
     "window.getSelection()?.removeAllRanges(); document.querySelector('[data-testid=translation-close]')?.click()",
