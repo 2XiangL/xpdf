@@ -18,11 +18,11 @@ Phase 1 (browser-rendered, mocked AI) and phase 2 (Electron shell, main-process 
 
 Automated and browser evidence recorded on 2026-11-29:
 
-- **Unit suite:** 89 tests in 8 files, all green — protocol request/stream mapping for all three protocols (12), translation prompt/service/error taxonomy/per-token timeouts (13), DOM-free translation session (25), selection-action placement resolver (9), renderer Electron stream adapter (9), main-process stream loop with a fake fetch (6), browser platform contract (4), and the text-layer selection sentinel DOM contract (11).
+- **Unit suite:** 95 tests in 9 files, all green — protocol request/stream mapping for all three protocols (12), translation prompt/service/error taxonomy/per-token timeouts (13), DOM-free translation session (27), selection-action placement resolver (10), floating-window geometry (3), renderer Electron stream adapter (9), main-process stream loop with a fake fetch (6), browser platform contract (4), and the text-layer selection sentinel DOM contract (11).
 - **Typecheck:** `node node_modules/typescript/bin/tsc --noEmit` clean.
 - **Production build:** `node node_modules/vite/bin/vite.js build` clean; Vite reports only the existing >500 kB chunk warning (PDF.js worker plus the app bundle).
-- **Real-engine selection harness:** 28/28 scenarios on the two sample documents (14 per sample: 4 sentinel gestures plus 10 selection-action scenarios), in headless Chrome 158.
-- **Real-engine window harness:** 28/28 checks on both samples — opens near the action, fixed on scroll/zoom/app resize, transient outside-click dismissal, pinned ignores outside click and Escape, pin inheritance across a second translation, unpin geometry, close ends pin mode, Stop/Retry partial text, resize/drag clamping.
+- **Real-engine selection harness:** 30/30 scenarios on the two sample documents (15 per sample: 4 sentinel gestures plus 11 selection-action scenarios, including a backward drag that must leave the action at the range's focus line), in headless Chrome 158.
+- **Real-engine window harness:** 32/32 checks on both samples (16 per sample) — opens near the action, fixed on scroll/zoom/app resize, transient outside-click dismissal, pinned ignores outside click and Escape, pin/Unpin, pin inheritance across a second translation, remembered pinned geometry, close ending pin mode, Stop/Retry partial text, resize/drag clamping, auto-height clamping so content growth cannot push the footer off-screen, and an explicit size surviving the next translation.
 - **Real-engine streaming harness:** 7/7 on the browser mock with the slow demo state — requesting -> streaming -> complete, 60+ growing polls across roughly 9 s of streaming, auto-follow at the bottom, following stops on scroll-up and resumes at the bottom.
 - **Review walkthrough:** `pnpm capture:ui` writes the 20-screenshot inventory listed under Review inventory.
 - **Desktop Electron + local mock provider:** ticket 04 recorded fast and slow runs showing token-by-token growth and no false 30-second cap. That evidence was not re-run for this documentation ticket.
@@ -48,8 +48,8 @@ Run from `app/`:
 | `pnpm mock:provider` | local OpenAI-compatible streaming server on `127.0.0.1:8790`; `MOCK_PROVIDER_DELAY_MS` (default 50) sets chunk spacing for fast/slow desktop runs |
 | `pnpm capture:ui` | drive the web app in headless Chrome and write the 20-screenshot review inventory to `.screenshots/`; needs `pnpm dev` running plus Chrome or Edge |
 | `pnpm verify:samples` | validate the generated sample documents |
-| `pnpm check:selection` | 14 real selection + selection-action scenarios per sample document (28 total); needs `pnpm dev` running plus Chrome or Edge |
-| `pnpm check:window` | 14 real window lifecycle checks per sample document (28 total); needs `pnpm dev` running plus Chrome or Edge |
+| `pnpm check:selection` | 15 real selection + selection-action scenarios per sample document (30 total); needs `pnpm dev` running plus Chrome or Edge |
+| `pnpm check:window` | 16 real window lifecycle checks per sample document (32 total); needs `pnpm dev` running plus Chrome or Edge |
 | `pnpm check:streaming` | 7 real streaming, status-timeline and auto-follow checks; needs `pnpm dev` running plus Chrome or Edge |
 | `pnpm package:win` | build the portable Windows distribution into `release/` (run `pnpm build` first) |
 
@@ -86,7 +86,7 @@ There is no installer and no code signing in this first cut, so Windows SmartScr
 - `17-settings-general.png` — Settings: General, including the demo-state control.
 - `18-reader-long.png` — the 40-page sample document.
 
-The three check harnesses also write state screenshots to the same `.screenshots/` directory (`sample-en-*.png`, `sample-zh-*.png`, `streaming-final.png`). The shared CDP plumbing lives in `tools/cdp-client.mjs`; the capture flow and all three harnesses reuse it.
+The three check harnesses also write state screenshots to the same `.screenshots/` directory (`sample-en-*.png`, `sample-zh-*.png`, `streaming-final.png`). The shared CDP plumbing lives in `tools/cdp-client.mjs`: launch/connect/evaluate/input/screenshot, plus the mock-profile seed, the floating-window state reader, line selection, element-gone waiting and the scenario recorder that the capture flow and all three harnesses reuse.
 
 ## Architecture
 
@@ -96,13 +96,13 @@ The three check harnesses also write state screenshots to the same `.screenshots
 - **Translation** (`src/translation`) — prompt assembly (target language, paragraph/selection context, custom instructions); a DOM-free translation session that owns status, accumulated text, error, mode, geometry and session lifecycle; the floating window component; and the streaming service with cancellation, a per-token idle timeout and an overall limit.
 - **Reader** (`src/reader`, `src/pdf`) — tabs, page rendering, the selection action and its placement resolver, text-layer selection (including the `endOfContent` selection sentinel), viewport rebuilds, paragraph extraction for context, thumbnails, outline, find.
 - **Desktop** (`electron/main.cjs`, `electron/provider-stream.cjs`) — frameless window, custom `xpdf://` protocol for the built renderer, JSON storage in the user-data directory, OS-encrypted API keys, and the non-blocking streaming HTTP transport. The renderer sends request shapes with a key placeholder; the main process injects the key and never returns it.
-- **Real-engine tools** (`tools/`) — `cdp-client.mjs` (launch/connect/evaluate/input/screenshot), the three check harnesses, the mock provider and the Electron launcher.
+- **Real-engine tools** (`tools/`) — `cdp-client.mjs` (launch/connect/evaluate/input/screenshot and the shared harness helpers), the three check harnesses, the mock provider and the Electron launcher.
 
 ### Text selection across the text layer
 
 PDF.js text layers are absolutely positioned spans, so the empty area past the end of a line is still part of the `.textLayer` box. Left alone, a drag that leaves the line makes the browser resolve the caret to the layer's block end, and the selection jumps to the end of the page (drag past a heading and the whole page gets selected). `src/pdf/textLayerSelection.ts` installs the same `endOfContent` sentinel that the PDF.js viewer's `TextLayerBuilder` uses: while a drag selection is active the layer carries `selecting`, which the viewer stylesheet uses to stretch the sentinel over the layer, so the empty area no longer resolves to the block end. Chromium versions below 148 additionally get the sentinel parked next to the moving end of the selection and made selectable. The sentinel is only active while the pointer is down, so clicking the empty part of a page still clears a selection.
 
-The reader renders `pdfjsLib.TextLayer` directly and installs the sentinel itself. On every page-viewport rebuild (zoom, fit-width reflow, or an app resize that changes the fit scale) the layer is cleared, rebuilt, and given a fresh sentinel. `pnpm check:selection` drives the real gestures in Chrome/Edge on both sample documents: 14 scenarios per sample, 28 in total. The sentinel scenarios cover drag-past-line-end-and-back, drag-into-a-lower-line's-margin, click-empty-to-clear and a cross-page drag; the selection-action scenarios cover placement at the end, persistence and re-clamping while scrolling, Escape, hiding during a drag, zoom clearing and rebuilding a single layer, a fresh action after zoom, double-click, keyboard selection, and both Translate and Ctrl+Shift+E consuming the selection. It was red before the sentinel fix (a 22-character line drag became 1758 characters two pixels past the line's end) and is green now.
+The reader renders `pdfjsLib.TextLayer` directly and installs the sentinel itself. On every page-viewport rebuild (zoom, fit-width reflow, or an app resize that changes the fit scale) the layer is cleared, rebuilt, and given a fresh sentinel. `pnpm check:selection` drives the real gestures in Chrome/Edge on both sample documents: 15 scenarios per sample, 30 in total. The sentinel scenarios cover drag-past-line-end-and-back, drag-into-a-lower-line's-margin, click-empty-to-clear and a cross-page drag; the selection-action scenarios cover placement at the end and after a backward drag (the action follows the range's focus line), persistence and re-clamping while scrolling, Escape, hiding during a drag, zoom clearing and rebuilding a single layer, a fresh action after zoom, double-click, keyboard selection, and both Translate and Ctrl+Shift+E consuming the selection. It was red before the sentinel fix (a 22-character line drag became 1758 characters two pixels past the line's end) and is green now.
 
 ## Keys and privacy
 
