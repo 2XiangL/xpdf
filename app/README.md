@@ -30,7 +30,7 @@ Automated and browser evidence recorded on 2026-11-29:
 
 The DeepSeek preset defaults to `deepseek-flash`, the current model id returned by the API. OpenAI Responses and Anthropic Messages are covered by fixtures and share the same transport path, but have not been exercised against live endpoints.
 
-**Acceptance:** the manual desktop check with a real DeepSeek key on the new surface — selection action while scrolling, token-by-token streaming, pinning across a second translation, close/unpin, and partial Stop — passed on 2026-11-29; `main` now points at this revision.
+**Acceptance:** the manual desktop check with a real DeepSeek key on the new surface — selection action while scrolling, token-by-token streaming, pinning across a second translation, close/unpin, and partial Stop — passed on 2026-11-29; `main` now includes this revision and the post-merge review pass.
 
 ## Commands
 
