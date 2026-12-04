@@ -18,6 +18,7 @@ From `app/`, `pnpm test` and `pnpm build` (typecheck + production build) are the
 
 | Behaviour you touched | Unit seam to extend | Real-engine proof |
 |---|---|---|
+| document loading, pdf.js assets | `tests/pdfjs-assets.test.ts` | `pnpm check:scan` |
 | prompt, protocol mapping, error taxonomy | `tests/translation-service.test.ts`, `tests/protocols.test.ts` | none |
 | translation session, window state | `tests/translation-session.test.ts`, `tests/window-geometry.test.ts` | `pnpm check:window` |
 | selection, placement, text layer | `tests/selection-action.test.ts`, `tests/text-layer-selection.test.ts` | `pnpm check:selection` |

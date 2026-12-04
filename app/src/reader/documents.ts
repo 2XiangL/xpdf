@@ -1,4 +1,5 @@
 import type { PDFDocumentProxy, PDFDocumentLoadingTask } from 'pdfjs-dist';
+import { pdfjsWasmUrl } from '@/pdf/pdfjsAssets';
 import { pdfjsLib } from '@/pdf/pdfjs';
 
 interface LoadedDocument {
@@ -17,6 +18,7 @@ export async function loadPdf(opened: {
   if (existing) return existing;
   const task = pdfjsLib.getDocument({
     data: opened.bytes.slice(0),
+    wasmUrl: pdfjsWasmUrl(window.location.href),
   });
   const document = await task.promise;
   const entry: LoadedDocument = {

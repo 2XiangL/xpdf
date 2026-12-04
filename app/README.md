@@ -16,14 +16,15 @@ Phase 1 (browser-rendered, mocked AI) and phase 2 (Electron shell, main-process 
 
 ## Verified
 
-Automated and browser evidence recorded on 2026-11-29:
+Automated and browser evidence recorded on 2026-11-29 and 2026-12-04:
 
-- **Unit suite:** 98 tests in 9 files, all green — protocol request/stream mapping for all three protocols (12), translation prompt/service/error taxonomy/per-token timeouts (13), DOM-free translation session (29), selection-action placement resolver (11), floating-window geometry (3), renderer Electron stream adapter (9), main-process stream loop with a fake fetch (6), browser platform contract (4), and the text-layer selection sentinel DOM contract (11).
+- **Unit suite:** 101 tests in 10 files, all green — protocol request/stream mapping for all three protocols (12), translation prompt/service/error taxonomy/per-token timeouts (13), DOM-free translation session (29), selection-action placement resolver (11), floating-window geometry (3), renderer Electron stream adapter (9), main-process stream loop with a fake fetch (6), browser platform contract (4), the text-layer selection sentinel DOM contract (11), and pdf.js wasm asset URL resolution (3).
 - **Typecheck:** `node node_modules/typescript/bin/tsc --noEmit` clean.
 - **Production build:** `node node_modules/vite/bin/vite.js build` clean; Vite reports only the existing >500 kB chunk warning (PDF.js worker plus the app bundle).
 - **Real-engine selection harness:** 32/32 scenarios on the two sample documents (16 per sample: 4 sentinel gestures plus 12 selection-action scenarios, including a backward drag that must leave the action at the range's focus line and a scripted selection that reaches into the translation window raising no action), in headless Chrome 158.
 - **Real-engine window harness:** 32/32 checks on both samples (16 per sample) — opens near the action, fixed on scroll/zoom/app resize, transient outside-click dismissal, pinned ignores outside click and Escape, pin/Unpin, pin inheritance across a second translation, remembered pinned geometry, close ending pin mode, Stop/Retry partial text, resize/drag clamping, auto-height clamping so content growth cannot push the footer off-screen, and an explicit size surviving the next translation.
 - **Real-engine streaming harness:** 7/7 on the browser mock with the slow demo state — requesting -> streaming -> complete, 60+ growing polls across roughly 9 s of streaming, auto-follow at the bottom, following stops on scroll-up and resumes at the bottom.
+- **Scanned reference PDF:** the 611-page image-only reference scan now renders through the app's document loader; `pnpm check:scan` (2026-12-04) reports ink on pages 1, 28, 29, 60 and 120 (1.000, 0.179, 0.137, 0.105, 0.097). Before the fix the JBIG2 body pages were blank while page 1 (DCT) rendered; screenshots are the gitignored `.screenshots/scan-page-*.png`.
 - **Review walkthrough:** `pnpm capture:ui` writes the 20-screenshot inventory listed under Review inventory.
 - **Desktop Electron + local mock provider:** ticket 04 recorded fast and slow runs showing token-by-token growth and no false 30-second cap. That evidence was not re-run for this documentation ticket.
 - **Desktop real DeepSeek:** the earlier MVP card flow was verified against the live API (model fetch returned `deepseek-flash` / `deepseek-v4-pro`; Test Connection reported `连接成功 · 196 ms · deepseek-flash`; a selected sentence translated with provider label `DeepSeek · deepseek-flash`). The floating-window revision's manual real-DeepSeek check passed on 2026-11-29 (see Acceptance below).
@@ -51,6 +52,7 @@ Run from `app/`:
 | `pnpm check:selection` | 16 real selection + selection-action scenarios per sample document (32 total); needs `pnpm dev` running plus Chrome or Edge |
 | `pnpm check:window` | 16 real window lifecycle checks per sample document (32 total); needs `pnpm dev` running plus Chrome or Edge |
 | `pnpm check:streaming` | 7 real streaming, status-timeline and auto-follow checks; needs `pnpm dev` running plus Chrome or Edge |
+| `pnpm check:scan` | renders pages 1, 28, 29, 60 and 120 of the scanned reference PDF and asserts each carries ink (skips when the file is absent); needs `pnpm dev` running plus Chrome or Edge |
 | `pnpm package:win` | build the portable Windows distribution into `release/` (run `pnpm build` first) |
 
 Review deep links in dev mode: `/?sample=sample-en`, `/?sample=sample-long`, `/?route=settings&tab=ai`.
@@ -86,7 +88,7 @@ There is no installer and no code signing in this first cut, so Windows SmartScr
 - `17-settings-general.png` — Settings: General, including the demo-state control.
 - `18-reader-long.png` — the 40-page sample document.
 
-The three check harnesses also write state screenshots to the same `.screenshots/` directory (`sample-en-*.png`, `sample-zh-*.png`, `streaming-final.png`). The shared CDP plumbing lives in `tools/cdp-client.mjs`: launch/connect/evaluate/input/screenshot, plus the mock-profile seed, the floating-window state reader, line selection, element-gone waiting and the scenario recorder that the capture flow and all three harnesses reuse.
+The check harnesses also write state screenshots to the same `.screenshots/` directory (`sample-en-*.png`, `sample-zh-*.png`, `streaming-final.png`, `scan-page-*.png`). The shared CDP plumbing lives in `tools/cdp-client.mjs`: launch/connect/evaluate/input/screenshot, plus the mock-profile seed, the floating-window state reader, line selection, element-gone waiting and the scenario recorder that the capture flow and all four harnesses reuse.
 
 ## Architecture
 
@@ -96,7 +98,7 @@ The three check harnesses also write state screenshots to the same `.screenshots
 - **Translation** (`src/translation`) — prompt assembly (target language, paragraph/selection context, custom instructions); a DOM-free translation session that owns status, accumulated text, error, mode, geometry and session lifecycle; the floating window component; and the streaming service with cancellation, a per-token idle timeout and an overall limit.
 - **Reader** (`src/reader`, `src/pdf`) — tabs, page rendering, the selection action and its placement resolver, text-layer selection (including the `endOfContent` selection sentinel), viewport rebuilds, paragraph extraction for context, thumbnails, outline, find.
 - **Desktop** (`electron/main.cjs`, `electron/provider-stream.cjs`) — frameless window, custom `xpdf://` protocol for the built renderer, JSON storage in the user-data directory, OS-encrypted API keys, and the non-blocking streaming HTTP transport. The renderer sends request shapes with a key placeholder; the main process injects the key and never returns it.
-- **Real-engine tools** (`tools/`) — `cdp-client.mjs` (launch/connect/evaluate/input/screenshot and the shared harness helpers), the three check harnesses, the mock provider and the Electron launcher.
+- **Real-engine tools** (`tools/`) — `cdp-client.mjs` (launch/connect/evaluate/input/screenshot and the shared harness helpers), the check harnesses (`selection-check`, `translation-window-check`, `streaming-check`, `scan-check`), the mock provider and the Electron launcher.
 
 ### Text selection across the text layer
 
