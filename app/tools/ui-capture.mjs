@@ -20,6 +20,7 @@
 //   06-transient-streaming.png       transient window, token-by-token streaming
 //   07-transient-stopped.png         Stop keeps the partial text with Retry
 //   08-transient-complete.png        complete translation
+//   08b-translation-font-size-max.png  the maximum content size
 //   09-pinned.png                    pinned stage
 //   10-pinned-reused.png             second translation in the same pinned stage
 //   11-unpinned.png                  Unpin returns to transient at the same geometry
@@ -34,6 +35,7 @@
 // Env: XPDF_URL (app URL), XPDF_CDP_PORT (default 9351), XPDF_SHOTS,
 //      XPDF_PROFILE, XPDF_CDP_EXTERNAL=1, CHROME_PATH.
 import { setTimeout as sleep } from 'node:timers/promises';
+import { rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import {
   Cdp,
@@ -169,6 +171,29 @@ async function clickAction(cdp) {
     Math.round(action.top + action.height / 2),
   );
   return true;
+}
+
+async function contentFontSize(cdp) {
+  return cdp.evaluate(
+    "(() => { const text = document.querySelector('[data-testid=translation-text]'); return text ? Math.round(Number.parseFloat(getComputedStyle(text).fontSize)) : null; })()",
+  );
+}
+
+/**
+ * Steps the footer size controls until the rendered content reaches `target`.
+ * External browser profiles may not start from the default size, so the capture
+ * normalizes instead of assuming the last run's state.
+ */
+async function setContentFontSize(cdp, target) {
+  for (let guard = 0; guard < 8; guard += 1) {
+    const size = await contentFontSize(cdp);
+    if (size === null || size === target) return size;
+    const testId =
+      size < target ? 'translation-font-increase' : 'translation-font-decrease';
+    if (!(await clickTestId(cdp, testId))) return null;
+    await sleep(150);
+  }
+  return contentFontSize(cdp);
 }
 
 async function waitForAction(cdp, timeoutMs) {
@@ -320,6 +345,8 @@ async function main() {
   let chrome = null;
   let cdp = null;
   if (!EXTERNAL) {
+    // A fresh profile keeps the seeded preferences deterministic across runs.
+    rmSync(USER_DATA_DIR, { recursive: true, force: true });
     chrome = launchChrome({ port: PORT, userDataDir: USER_DATA_DIR });
   }
 
@@ -395,6 +422,20 @@ async function main() {
     await waitForStatus(cdp, 'complete', 90000);
     await sleep(400);
     await shot(cdp, '08-transient-complete.png');
+
+    // The maximum content size (normalized first so an external profile that
+    // starts elsewhere does not change the inventory).
+    assert(
+      (await setContentFontSize(cdp, 21)) === 21,
+      'could not reach the maximum content size',
+    );
+    await sleep(300);
+    await shot(cdp, '08b-translation-font-size-max.png');
+    // Back to the default so the following states keep the standard typography.
+    assert(
+      (await setContentFontSize(cdp, 13)) === 13,
+      'could not return to the default content size',
+    );
 
     assert(await clickTestId(cdp, 'translation-pin'), 'Pin not found');
     await waitForMode(cdp, 'pinned', 6000);

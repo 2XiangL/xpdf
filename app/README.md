@@ -2,36 +2,37 @@
 
 Select text in a PDF, translate it with the AI provider you configured, and keep the result in a floating translation window. The reader is local-only: documents are never uploaded, and nothing leaves the machine except an explicit translate / model-list / connection-test request.
 
-Specs: [MVP](../docs/specs/0001-ai-pdf-reader-mvp.md) · [selection action and floating translation window](../docs/specs/0002-floating-translation-window.md) · Tickets: [MVP](../.scratch/ai-pdf-reader-mvp/) · [floating window](../.scratch/floating-translation-window/)
+Specs: [MVP](../docs/specs/0001-ai-pdf-reader-mvp.md) · [selection action and floating translation window](../docs/specs/0002-floating-translation-window.md) · [translation window font size](../docs/specs/0003-translation-window-font-size.md) · Tickets: [MVP](../.scratch/ai-pdf-reader-mvp/) · [floating window](../.scratch/floating-translation-window/) · [font size](../.scratch/translation-window-font-size/)
 
 ## Status
 
-Phase 1 (browser-rendered, mocked AI) and phase 2 (Electron shell, main-process provider calls, OS-protected keys) are implemented. The floating-window revision in spec 0002 also ships:
+Phase 1 (browser-rendered, mocked AI) and phase 2 (Electron shell, main-process provider calls, OS-protected keys) are implemented. The floating-window revision in spec 0002 and the font-size addition in spec 0003 also ship:
 
 - **Selection action.** A Translate action appears at the end of the live PDF selection: below the last selected line, flipped above when there is no room, clamped inside the reader viewport. It follows the selection while the reader scrolls and re-clamps to the nearest edge when the end leaves the viewport; it is dismissed only when the selection is cleared (click-away, Escape, leaving the reader, switching documents, or zooming). Translate or Ctrl+Shift+E consumes the selection.
 - **One floating window, two modes.** Results stream into a viewport-fixed window that survives scroll, zoom and app-window resize. Transient mode dismisses on outside click, Escape, close or a new translation. Pinning turns it into a session-scoped stage that ignores outside clicks and Escape, survives tab and document switches, hides on Home and Settings and is restored when the reader returns; later translations replace the content at the same position and size. Unpin returns it to transient, close ends pin mode, and closing the last document resets both.
 - **Partial results survive interruption.** Requesting, streaming, complete, stopped and error are explicit states. Stop keeps the received text with a stopped notice and Retry; a mid-stream failure keeps the text with a localized error and Retry; Copy copies partial output. Streaming text follows the newest token while the reader is at the bottom and stops following when scrolled up.
 - **Real streaming transport.** Desktop stream start is fire-and-forget: the main process emits provider bytes as chunk events while reading, and the renderer consumes delta/done/error events keyed by request id. Provider idleness is judged per token (30 s) with a 120 s overall limit, instead of the old accidental total cap.
 - **Clean text layer.** Zoom and fit-width reflow rebuild the PDF.js text layer instead of appending to it, reinstall the single selection sentinel, and clear the selection.
+- **Adjustable translation text size.** The floating window footer carries `A−` / `A+` over six fixed sizes (11/13/15/17/19/21 px, default 13). The translated passage takes the chosen size, and the waiting/streaming status line, original text, stopped notice, error message and streaming caret scale proportionally while the window chrome keeps its fixed sizes. The choice is an app preference shared by transient and pinned windows, later translations and restarts; a missing or invalid stored value falls back to the default, and changing the size never moves or resizes the window by itself.
 
 ## Verified
 
-Automated and browser evidence recorded on 2026-11-29 and 2026-12-04:
+Automated and browser evidence recorded on 2026-11-29, 2026-12-04 and 2026-12-09:
 
-- **Unit suite:** 101 tests in 10 files, all green — protocol request/stream mapping for all three protocols (12), translation prompt/service/error taxonomy/per-token timeouts (13), DOM-free translation session (29), selection-action placement resolver (11), floating-window geometry (3), renderer Electron stream adapter (9), main-process stream loop with a fake fetch (6), browser platform contract (4), the text-layer selection sentinel DOM contract (11), and pdf.js wasm asset URL resolution (3).
-- **Typecheck:** `node node_modules/typescript/bin/tsc --noEmit` clean.
-- **Production build:** `node node_modules/vite/bin/vite.js build` clean; Vite reports only the existing >500 kB chunk warning (PDF.js worker plus the app bundle).
-- **Real-engine selection harness:** 32/32 scenarios on the two sample documents (16 per sample: 4 sentinel gestures plus 12 selection-action scenarios, including a backward drag that must leave the action at the range's focus line and a scripted selection that reaches into the translation window raising no action), in headless Chrome 158.
-- **Real-engine window harness:** 32/32 checks on both samples (16 per sample) — opens near the action, fixed on scroll/zoom/app resize, transient outside-click dismissal, pinned ignores outside click and Escape, pin/Unpin, pin inheritance across a second translation, remembered pinned geometry, close ending pin mode, Stop/Retry partial text, resize/drag clamping, auto-height clamping so content growth cannot push the footer off-screen, and an explicit size surviving the next translation.
-- **Real-engine streaming harness:** 7/7 on the browser mock with the slow demo state — requesting -> streaming -> complete, 60+ growing polls across roughly 9 s of streaming, auto-follow at the bottom, following stops on scroll-up and resumes at the bottom.
+- **Unit suite:** 112 tests in 11 files, all green — protocol request/stream mapping for all three protocols (12), translation prompt/service/error taxonomy/per-token timeouts (13), DOM-free translation session (29), selection-action placement resolver (11), floating-window geometry (3), translation window font-size seam (11), renderer Electron stream adapter (9), main-process stream loop with a fake fetch (6), browser platform contract (4), the text-layer selection sentinel DOM contract (11), and pdf.js wasm asset URL resolution (3).
+- **Typecheck:** `tsc --noEmit` (run through `pnpm build`) clean.
+- **Production build:** `vite build` (run through `pnpm build`) clean; Vite reports only the existing >500 kB chunk warning (PDF.js worker plus the app bundle).
+- **Real-engine selection harness:** 32/32 scenarios on the two sample documents (16 per sample: 4 sentinel gestures plus 12 selection-action scenarios, including a backward drag that must leave the action at the range's focus line and a scripted selection that reaches into the translation window raising no action), in headless Chrome 158 (re-run 2026-12-09 after the shared mock-profile seed change).
+- **Real-engine window harness:** 34/34 checks on both samples (17 per sample) — opens near the action, fixed on scroll/zoom/app resize, transient outside-click dismissal, pinned ignores outside click and Escape, pin/Unpin, pin inheritance across a second translation, remembered pinned geometry, close ending pin mode, Stop/Retry partial text, resize/drag clamping, auto-height clamping so content growth cannot push the footer off-screen, an explicit size surviving the next translation, and the font-size scenario: `A+` steps the rendered translation text 13 → 15 → 17 px, the controls disable at 11 and 21 px, and the chosen size survives a second translation and a page reload (the scenario marks the old document first, so the reload assertion cannot pass against the pre-reload page).
+- **Real-engine streaming harness:** 7/7 on the browser mock with the slow demo state — requesting -> streaming -> complete, 60+ growing polls across roughly 9 s of streaming, auto-follow at the bottom, following stops on scroll-up and resumes at the bottom (re-run 2026-12-09 after the shared mock-profile seed change).
 - **Scanned reference PDF:** the 611-page image-only reference scan now renders through the app's document loader; `pnpm check:scan` (2026-12-04) reports ink on pages 1, 28, 29, 60 and 120 (1.000, 0.179, 0.137, 0.105, 0.097). Before the fix the JBIG2 body pages were blank while page 1 (DCT) rendered; screenshots are the gitignored `.screenshots/scan-page-*.png`.
-- **Review walkthrough:** `pnpm capture:ui` writes the 20-screenshot inventory listed under Review inventory.
+- **Review walkthrough:** `pnpm capture:ui` writes the 21-screenshot inventory listed under Review inventory.
 - **Desktop Electron + local mock provider:** ticket 04 recorded fast and slow runs showing token-by-token growth and no false 30-second cap. That evidence was not re-run for this documentation ticket.
 - **Desktop real DeepSeek:** the earlier MVP card flow was verified against the live API (model fetch returned `deepseek-flash` / `deepseek-v4-pro`; Test Connection reported `连接成功 · 196 ms · deepseek-flash`; a selected sentence translated with provider label `DeepSeek · deepseek-flash`). The floating-window revision's manual real-DeepSeek check passed on 2026-11-29 (see Acceptance below).
 
 The DeepSeek preset defaults to `deepseek-flash`, the current model id returned by the API. OpenAI Responses and Anthropic Messages are covered by fixtures and share the same transport path, but have not been exercised against live endpoints.
 
-**Acceptance:** the manual desktop check with a real DeepSeek key on the new surface — selection action while scrolling, token-by-token streaming, pinning across a second translation, close/unpin, and partial Stop — passed on 2026-11-29; `main` now includes this revision and the post-merge review pass.
+**Acceptance:** the manual desktop check with a real DeepSeek key on the new surface — selection action while scrolling, token-by-token streaming, pinning across a second translation, close/unpin, and partial Stop — passed on 2026-11-29; `main` now includes this revision and the post-merge review pass. The font-size addition was accepted on 2026-12-09 through the automated gates above; it needed no desktop run because it does not touch the platform seam.
 
 ## Commands
 
@@ -47,10 +48,10 @@ Run from `app/`:
 | `pnpm electron:dev` | desktop app against the dev server (start `pnpm dev` first) |
 | `pnpm electron:start` | desktop app against the built renderer |
 | `pnpm mock:provider` | local OpenAI-compatible streaming server on `127.0.0.1:8790`; `MOCK_PROVIDER_DELAY_MS` (default 50) sets chunk spacing for fast/slow desktop runs |
-| `pnpm capture:ui` | drive the web app in headless Chrome and write the 20-screenshot review inventory to `.screenshots/`; needs `pnpm dev` running plus Chrome or Edge |
+| `pnpm capture:ui` | drive the web app in headless Chrome and write the 21-screenshot review inventory to `.screenshots/`; needs `pnpm dev` running plus Chrome or Edge |
 | `pnpm verify:samples` | validate the generated sample documents |
 | `pnpm check:selection` | 16 real selection + selection-action scenarios per sample document (32 total); needs `pnpm dev` running plus Chrome or Edge |
-| `pnpm check:window` | 16 real window lifecycle checks per sample document (32 total); needs `pnpm dev` running plus Chrome or Edge |
+| `pnpm check:window` | 17 real window lifecycle checks per sample document (34 total), including the font-size scenario; needs `pnpm dev` running plus Chrome or Edge |
 | `pnpm check:streaming` | 7 real streaming, status-timeline and auto-follow checks; needs `pnpm dev` running plus Chrome or Edge |
 | `pnpm check:scan` | renders pages 1, 28, 29, 60 and 120 of the scanned reference PDF and asserts each carries ink (skips when the file is absent); needs `pnpm dev` running plus Chrome or Edge |
 | `pnpm package:win` | build the portable Windows distribution into `release/` (run `pnpm build` first) |
@@ -75,6 +76,7 @@ There is no installer and no code signing in this first cut, so Windows SmartScr
 - `06-transient-streaming.png` — transient window streaming token by token.
 - `07-transient-stopped.png` — Stop keeps the partial text with the stopped notice and Retry.
 - `08-transient-complete.png` — complete translation.
+- `08b-translation-font-size-max.png` — the maximum content size (21 px) in the footer size controls.
 - `09-pinned.png` — pinned stage.
 - `10-pinned-reused.png` — a second translation streaming into the same pinned stage at the same geometry.
 - `11-unpinned.png` — Unpin returned the window to transient at the same geometry.
@@ -95,7 +97,7 @@ The check harnesses also write state screenshots to the same `.screenshots/` dir
 - **Renderer** — React 19 + TypeScript + Vite + Tailwind, PDF.js for rendering/text, Zustand for state.
 - **Platform seam** (`src/platform`) — the only host boundary: open document, storage, secrets, AI transport, window controls. The browser mock and the Electron bridge implement it; both share the same contract tests. Transport is event-driven: `streamStart` returns once the host accepts the request, then chunk/done/error events arrive keyed by request id.
 - **Providers** (`src/providers`) — provider presets (DeepSeek first), request mapping and SSE parsing for OpenAI Chat Completions, OpenAI Responses and Anthropic Messages. Environment-agnostic.
-- **Translation** (`src/translation`) — prompt assembly (target language, paragraph/selection context, custom instructions); a DOM-free translation session that owns status, accumulated text, error, mode, geometry and session lifecycle; the floating window component; and the streaming service with cancellation, a per-token idle timeout and an overall limit.
+- **Translation** (`src/translation`) — prompt assembly (target language, paragraph/selection context, custom instructions); a DOM-free translation session that owns status, accumulated text, error, mode, geometry and session lifecycle; a DOM-free font-size seam that owns the six reader-adjustable content sizes and the proportional ratios of the secondary content text; the floating window component; and the streaming service with cancellation, a per-token idle timeout and an overall limit.
 - **Reader** (`src/reader`, `src/pdf`) — tabs, page rendering, the selection action and its placement resolver, text-layer selection (including the `endOfContent` selection sentinel), viewport rebuilds, paragraph extraction for context, thumbnails, outline, find.
 - **Desktop** (`electron/main.cjs`, `electron/provider-stream.cjs`) — frameless window, custom `xpdf://` protocol for the built renderer, JSON storage in the user-data directory, OS-encrypted API keys, and the non-blocking streaming HTTP transport. The renderer sends request shapes with a key placeholder; the main process injects the key and never returns it.
 - **Real-engine tools** (`tools/`) — `cdp-client.mjs` (launch/connect/evaluate/input/screenshot and the shared harness helpers), the check harnesses (`selection-check`, `translation-window-check`, `streaming-check`, `scan-check`), the mock provider and the Electron launcher.
@@ -117,6 +119,7 @@ The reader renders `pdfjsLib.TextLayer` directly and installs the sentinel itsel
 - Electron on this host crashes when launched directly from `node_modules` and when Chromium's sandbox cannot initialize. `tools/launch-electron.mjs` therefore copies the Electron runtime to `app/.electron-bin/` (gitignored) and automatically retries with `--no-sandbox --disable-gpu` when the first launch dies during startup. On a normal desktop the first attempt succeeds and the sandbox stays on.
 - Local desktop runs use `app/.electron-userdata/` (gitignored) as the user-data directory so settings survive restarts without touching a restricted `%APPDATA%` path.
 - Vite binds `::1` on this host, so the real-engine tools probe `http://localhost:5173/` rather than a bare IPv4 address.
+- The real-engine tools drive headless Chromium, which needs its multi-process IPC channels. Under a host process sandbox that denies them, Chromium exits during startup with an access-denied mojo error (`mojo/public/cpp/platform/platform_channel.cc`), and the checks/capture must run with the process sandbox disabled; the 2026-12-09 evidence above was produced that way.
 
 ## Known gaps and deviations
 
@@ -124,6 +127,6 @@ The reader renders `pdfjsLib.TextLayer` directly and installs the sentinel itsel
 - **Find is page-level:** it counts pages containing a match and highlights matches on the navigated page, rather than counting every occurrence across the document.
 - **Drag-and-drop is wired on Home** only; the reader accepts the open-file dialog.
 - **Accessibility:** keyboard reachability, Escape handling, labelled controls and focus rings are implemented; focus is not programmatically moved into the translation window and completion is not announced through an `aria-live` region.
-- **Session-only persistence:** pin mode and window geometry reset on app restart by design; no translation or selected text is ever persisted.
+- **Session-only persistence:** pin mode and window geometry reset on app restart by design, and no translation or selected text is ever persisted. The translation window's content size is a display preference and is persisted with the other settings, so a reader sets it once.
 - No translation history, underline markers, annotations, whole-page translation, or cloud features — exactly the spec's out-of-scope list.
 - Light theme only; UI languages zh-CN and en; translation targets zh-CN and en.

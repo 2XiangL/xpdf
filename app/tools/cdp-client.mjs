@@ -163,7 +163,14 @@ export class Cdp {
   }
 
   async navigate(url) {
-    await this.send('Page.navigate', { url });
+    const result = await this.send('Page.navigate', { url });
+    // Page.navigate reports a load failure in the result, not as a protocol
+    // error; a harness that waits afterwards must never silently keep driving
+    // the previous document.
+    if (result?.errorText) {
+      throw new Error(`Navigation to ${url} failed: ${result.errorText}`);
+    }
+    return result;
   }
 
   async setViewport(width, height) {
@@ -284,11 +291,18 @@ export class Cdp {
   }
 }
 
-/** Deterministic mock AI profile seeded into localStorage before the app loads. */
+/**
+ * Deterministic mock AI profile seeded into localStorage before the app loads.
+ * The seed only runs when preferences are absent, so a scenario can change a
+ * preference (for example the translation font size), reload the page and prove
+ * the app hydrated the stored value instead of being re-seeded to defaults.
+ */
 export const MOCK_PROFILE_SCRIPT =
   'try {' +
   '  var profile = { id: "mock-profile", name: "Mock DeepSeek", presetId: "deepseek", protocol: "openai-chat", baseUrl: "https://api.deepseek.com/v1", model: "deepseek-chat", customInstructions: "", createdAt: 0, updatedAt: 0 };' +
-  '  localStorage.setItem("xpdf.preferences", JSON.stringify({ version: 1, data: { uiLanguage: "en", targetLanguage: "zh-CN", contextMode: "paragraph", activeProfileId: profile.id, profiles: [profile] } }));' +
+  '  if (!localStorage.getItem("xpdf.preferences")) {' +
+  '    localStorage.setItem("xpdf.preferences", JSON.stringify({ version: 1, data: { uiLanguage: "en", targetLanguage: "zh-CN", contextMode: "paragraph", activeProfileId: profile.id, profiles: [profile] } }));' +
+  '  }' +
   '} catch (error) { console.warn("preferences seed failed", error); }';
 
 /**

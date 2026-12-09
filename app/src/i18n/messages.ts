@@ -78,6 +78,8 @@ export const zhCN: Messages = {
   'translationWindow.pinHint': '固定翻译窗口，之后的翻译会继续显示在这里',
   'translationWindow.unpinHint': '取消固定，恢复为浮动窗口',
   'translationWindow.closeHint': '关闭翻译窗口',
+  'translationWindow.fontSize.decreaseHint': '减小字号 · 当前 {size} px',
+  'translationWindow.fontSize.increaseHint': '增大字号 · 当前 {size} px',
 
   'error.not-configured': '尚未配置 AI 服务，请先在设置中添加一个 AI 配置。',
   'error.auth': 'API Key 无效或没有访问该模型的权限。',
@@ -255,6 +257,8 @@ export const en: Messages = {
   'translationWindow.pinHint': 'Pin the translation window; later translations keep using it',
   'translationWindow.unpinHint': 'Unpin: back to a floating window',
   'translationWindow.closeHint': 'Close the translation window',
+  'translationWindow.fontSize.decreaseHint': 'Decrease font size · currently {size} px',
+  'translationWindow.fontSize.increaseHint': 'Increase font size · currently {size} px',
 
   'error.not-configured': 'No AI provider configured. Add one in Settings to start translating.',
   'error.auth': 'The API key is invalid or lacks access to this model.',

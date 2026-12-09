@@ -19,7 +19,15 @@ import type { TargetLanguage } from '@/platform/types';
 import { useAppStore } from '@/app/store';
 import { notify } from '@/app/notify';
 import { useT, type TFunction } from '@/i18n';
+import { useSettingsStore } from '@/settings/store';
 import type { TranslationContent, TranslationError } from './session';
+import {
+  MAX_TRANSLATION_FONT_SIZE,
+  MIN_TRANSLATION_FONT_SIZE,
+  stepTranslationFontSize,
+  translationContentSizes,
+  type TranslationContentSizes,
+} from './fontSize';
 import {
   translationSession,
   useTranslationSession,
@@ -45,16 +53,21 @@ function languageLabel(t: TFunction, language: TargetLanguage): string {
 function OriginalText({
   content,
   t,
+  sizes,
 }: {
   content: TranslationContent;
   t: TFunction;
+  sizes: TranslationContentSizes;
 }) {
   return (
     <div className="rounded-sm bg-surface-2 p-2">
       <div className="mb-1 text-[10.5px] font-medium tracking-wide text-ink-3">
         {t('translationWindow.original')}
       </div>
-      <div className="max-h-28 overflow-auto whitespace-pre-wrap break-words text-[12px] leading-relaxed text-ink-2">
+      <div
+        className="max-h-28 overflow-auto whitespace-pre-wrap break-words leading-relaxed text-ink-2"
+        style={{ fontSize: sizes.original }}
+      >
         {content.input.text}
       </div>
     </div>
@@ -64,20 +77,30 @@ function OriginalText({
 function TranslationText({
   content,
   t,
+  sizes,
 }: {
   content: TranslationContent;
   t: TFunction;
+  sizes: TranslationContentSizes;
 }) {
   return (
-    <div className="whitespace-pre-wrap break-words text-[13px] leading-relaxed text-ink">
+    <div
+      data-testid="translation-text"
+      className="whitespace-pre-wrap break-words leading-relaxed text-ink"
+      style={{ fontSize: sizes.translation }}
+    >
       {content.text}
       {content.status === 'streaming' ? (
-        <span className="ml-0.5 inline-block h-3.5 w-[2px] translate-y-0.5 animate-pulse bg-accent align-baseline" />
+        <span
+          className="ml-0.5 inline-block w-[2px] translate-y-0.5 animate-pulse bg-accent align-baseline"
+          style={{ height: sizes.caretHeight }}
+        />
       ) : null}
       {content.status === 'stopped' ? (
         <div
           data-testid="translation-stopped"
-          className="mt-2 rounded-sm bg-surface-2 px-2 py-1 text-[11.5px] text-ink-2"
+          className="mt-2 rounded-sm bg-surface-2 px-2 py-1 text-ink-2"
+          style={{ fontSize: sizes.stoppedNotice }}
         >
           {t('translationWindow.stoppedNotice')}
         </div>
@@ -89,13 +112,18 @@ function TranslationText({
 function ErrorNotice({
   error,
   t,
+  sizes,
 }: {
   error: TranslationError;
   t: TFunction;
+  sizes: TranslationContentSizes;
 }) {
   const openSettings = useAppStore((state) => state.openSettings);
   return (
-    <div className="flex flex-col gap-2 text-[12.5px] leading-relaxed">
+    <div
+      className="flex flex-col gap-2 leading-relaxed"
+      style={{ fontSize: sizes.errorMessage }}
+    >
       <div className="font-medium text-danger">{t('translationWindow.errorTitle')}</div>
       <div className="text-ink-2">{t(`error.${error.kind}`)}</div>
       {error.detail ? (
@@ -125,26 +153,36 @@ function WindowBody({
   content,
   t,
   showOriginal,
+  sizes,
 }: {
   content: TranslationContent;
   t: TFunction;
   showOriginal: boolean;
+  sizes: TranslationContentSizes;
 }) {
   if (content.status === 'error' && content.error) {
     return (
       <div className="flex flex-col gap-2">
-        {content.text ? <TranslationText content={content} t={t} /> : null}
-        <ErrorNotice error={content.error} t={t} />
-        {showOriginal ? <OriginalText content={content} t={t} /> : null}
+        {content.text ? <TranslationText content={content} t={t} sizes={sizes} /> : null}
+        <ErrorNotice error={content.error} t={t} sizes={sizes} />
+        {showOriginal ? <OriginalText content={content} t={t} sizes={sizes} /> : null}
       </div>
     );
   }
 
   if (!content.text) {
     return (
-      <div className="flex items-center gap-2 text-[12.5px] text-ink-3">
+      <div
+        className="flex items-center gap-2 text-ink-3"
+        style={{ fontSize: sizes.statusText }}
+      >
         {content.status === 'stopped' ? (
-          <span data-testid="translation-stopped">{t('translationWindow.stoppedNotice')}</span>
+          <span
+            data-testid="translation-stopped"
+            style={{ fontSize: sizes.stoppedNotice }}
+          >
+            {t('translationWindow.stoppedNotice')}
+          </span>
         ) : (
           <>
             <Loader2 size={14} className="animate-spin" />
@@ -159,8 +197,8 @@ function WindowBody({
 
   return (
     <div className="flex flex-col gap-2">
-      <TranslationText content={content} t={t} />
-      {showOriginal ? <OriginalText content={content} t={t} /> : null}
+      <TranslationText content={content} t={t} sizes={sizes} />
+      {showOriginal ? <OriginalText content={content} t={t} sizes={sizes} /> : null}
     </div>
   );
 }
@@ -177,6 +215,10 @@ function WindowActions({
   onToggleOriginal: () => void;
 }) {
   const [copied, setCopied] = useState(false);
+  const fontSize = useSettingsStore((state) => state.translationFontSize);
+  const setTranslationFontSize = useSettingsStore(
+    (state) => state.setTranslationFontSize,
+  );
 
   const onCopy = () => {
     if (!content.text) return;
@@ -190,8 +232,13 @@ function WindowActions({
       .catch(() => notify('toast.copyFailed', undefined, 'error'));
   };
 
-  const actionClass =
-    'inline-flex items-center gap-1 rounded-sm px-1.5 py-1 text-[11.5px] text-ink-2 hover:bg-surface-3 hover:text-ink disabled:cursor-not-allowed disabled:text-ink-3';
+  const footerButtonBase =
+    'inline-flex items-center justify-center rounded-sm py-1 text-[11.5px] text-ink-2 hover:bg-surface-3 hover:text-ink disabled:cursor-not-allowed disabled:text-ink-3';
+  const actionClass = `${footerButtonBase} gap-1 px-1.5`;
+  // The size is content reading comfort, so its controls sit with the other
+  // content actions; the glyphs are language-neutral and the tooltip/name
+  // carries the current value.
+  const fontStepClass = `${footerButtonBase} px-1 font-medium`;
 
   const canRetry =
     content.status === 'stopped' ||
@@ -240,6 +287,32 @@ function WindowActions({
         </button>
       ) : null}
       <div className="flex-1" />
+      <button
+        type="button"
+        className={fontStepClass}
+        data-testid="translation-font-decrease"
+        disabled={fontSize <= MIN_TRANSLATION_FONT_SIZE}
+        title={t('translationWindow.fontSize.decreaseHint', { size: fontSize })}
+        aria-label={t('translationWindow.fontSize.decreaseHint', { size: fontSize })}
+        onClick={() =>
+          setTranslationFontSize(stepTranslationFontSize(fontSize, 'smaller'))
+        }
+      >
+        A−
+      </button>
+      <button
+        type="button"
+        className={fontStepClass}
+        data-testid="translation-font-increase"
+        disabled={fontSize >= MAX_TRANSLATION_FONT_SIZE}
+        title={t('translationWindow.fontSize.increaseHint', { size: fontSize })}
+        aria-label={t('translationWindow.fontSize.increaseHint', { size: fontSize })}
+        onClick={() =>
+          setTranslationFontSize(stepTranslationFontSize(fontSize, 'larger'))
+        }
+      >
+        A+
+      </button>
     </div>
   );
 }
@@ -258,6 +331,8 @@ export function TranslationWindow() {
   const snapshot = useTranslationSession();
   const content = snapshot.translation;
   const isPinned = snapshot.mode === 'pinned';
+  const fontSize = useSettingsStore((state) => state.translationFontSize);
+  const sizes = translationContentSizes(fontSize);
   const [showOriginal, setShowOriginal] = useState(false);
   const [manuallySized, setManuallySized] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -288,12 +363,13 @@ export function TranslationWindow() {
   // While streaming, follow the newest text but only while the reader is at
   // the bottom of the content. A scroll or wheel up stops following; scrolling
   // back to the bottom resumes it. The assignment already happens in the frame
-  // that painted the coalesced text, so the caret never trails behind.
+  // that painted the coalesced text, so the caret never trails behind. A font
+  // size change reflows the text, so following re-pins the bottom here too.
   useLayoutEffect(() => {
     const body = bodyRef.current;
     if (!body || !followingRef.current) return;
     body.scrollTop = body.scrollHeight;
-  }, [content?.id, content?.text]);
+  }, [content?.id, content?.text, fontSize]);
 
   const handleBodyScroll = () => {
     const body = bodyRef.current;
@@ -542,7 +618,7 @@ export function TranslationWindow() {
         onScroll={handleBodyScroll}
         onWheel={handleBodyWheel}
       >
-        <WindowBody content={content} t={t} showOriginal={showOriginal} />
+        <WindowBody content={content} t={t} showOriginal={showOriginal} sizes={sizes} />
       </div>
       <WindowActions
         content={content}

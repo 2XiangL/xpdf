@@ -36,6 +36,10 @@
 //                        footer or the resize handle off-screen.
 //   resized-size-survives-translation   a resized transient window keeps its
 //                        explicit size when the next translation replaces it.
+//   font-size-adjust      A+/A- step the rendered translation text through the
+//                        six fixed content sizes 11..21 px, the pair disables at
+//                        the bounds, and the chosen size survives a second
+//                        translation and a page reload.
 //
 // Screenshots land in .screenshots/ for review (gitignored).
 //
@@ -85,6 +89,21 @@ const SCROLL_STATE =
   '  const scroller = page ? page.closest(".overflow-auto") : null;' +
   '  if (!scroller) return null;' +
   '  return { top: scroller.scrollTop, left: scroller.scrollLeft };' +
+  '})()';
+
+/** The rendered content size plus the state of the two size-step controls. */
+const FONT_SIZE_STATE =
+  '(() => {' +
+  '  const win = document.querySelector("[data-testid=translation-window]");' +
+  '  if (!win) return null;' +
+  '  const text = win.querySelector("[data-testid=translation-text]");' +
+  '  const increase = win.querySelector("[data-testid=translation-font-increase]");' +
+  '  const decrease = win.querySelector("[data-testid=translation-font-decrease]");' +
+  '  return {' +
+  '    size: text ? Number.parseFloat(getComputedStyle(text).fontSize) : null,' +
+  '    increaseDisabled: Boolean(increase && increase.disabled),' +
+  '    decreaseDisabled: Boolean(decrease && decrease.disabled),' +
+  '  };' +
   '})()';
 
 const FREE_POINT =
@@ -198,6 +217,37 @@ async function clickTestId(cdp, testId) {
   if (!point) return false;
   await cdp.click(point.x, point.y);
   return true;
+}
+
+async function fontSizeState(cdp) {
+  return cdp.evaluate(FONT_SIZE_STATE);
+}
+
+/**
+ * Clicks one content-size step and waits for the rendered translation text to
+ * reach `expected` px. A disabled control makes the click a no-op, so callers
+ * only ask for steps that are available.
+ */
+async function stepFontSize(cdp, direction, expected) {
+  const testId =
+    direction === 'larger'
+      ? 'translation-font-increase'
+      : 'translation-font-decrease';
+  await clickTestId(cdp, testId);
+  try {
+    await cdp.waitFor(
+      '(() => {' +
+        '  const win = document.querySelector("[data-testid=translation-window]");' +
+        '  const text = win ? win.querySelector("[data-testid=translation-text]") : null;' +
+        '  return Boolean(text) && Math.round(Number.parseFloat(getComputedStyle(text).fontSize)) === ' + expected + ';' +
+        '})()',
+      4000,
+      'content size ' + expected + ' px',
+    );
+  } catch (error) {
+    // The caller compares the returned state with the expected size.
+  }
+  return fontSizeState(cdp);
 }
 
 async function dragTestId(cdp, testId, dx, dy, offsetX) {
@@ -680,6 +730,138 @@ async function scenarioAppResize(cdp) {
 
 
 /**
+ * The reader-adjustable content size. A+ / A- move the rendered translation
+ * text through the six fixed sizes, the pair disables at the bounds, and the
+ * chosen size survives a second translation and a page reload.
+ */
+async function scenarioFontSizeAdjust(cdp, shots, url) {
+  const started = await translate(cdp);
+  if (!started.ok) {
+    recorder.record('font-size-adjust', false, started.reason);
+    return false;
+  }
+  await waitForTranslationText(cdp);
+  // The preference is shared by design, so a second document run may start at
+  // any allowed size; walk back to the default before checking the steps.
+  let state = await fontSizeState(cdp);
+  for (let guard = 0; state && state.size > 13 && guard < 6; guard += 1) {
+    state = await stepFontSize(cdp, 'smaller', state.size - 2);
+  }
+  for (let guard = 0; state && state.size < 13 && guard < 6; guard += 1) {
+    state = await stepFontSize(cdp, 'larger', state.size + 2);
+  }
+  const atDefault = Boolean(state) && state.size === 13;
+  const to15 = atDefault ? await stepFontSize(cdp, 'larger', 15) : null;
+  const to17 =
+    to15 && to15.size === 15 ? await stepFontSize(cdp, 'larger', 17) : null;
+  const at17 = Boolean(to17) && to17.size === 17;
+
+  let atMax = to17;
+  for (let guard = 0; atMax && !atMax.increaseDisabled && guard < 4; guard += 1) {
+    atMax = await stepFontSize(cdp, 'larger', atMax.size + 2);
+  }
+  const maxReached =
+    Boolean(atMax) && atMax.size === 21 && atMax.increaseDisabled;
+  const atMaxWindow = await windowState(cdp);
+  const insideAtMax =
+    atMaxWindow.count === 1 && insideViewport(atMaxWindow.rect, atMaxWindow.viewport);
+  await cdp.screenshot(shots + '/' + documentName + '-font-size-max.png');
+
+  let atMin = atMax;
+  for (let guard = 0; atMin && !atMin.decreaseDisabled && guard < 6; guard += 1) {
+    atMin = await stepFontSize(cdp, 'smaller', atMin.size - 2);
+  }
+  const minReached =
+    Boolean(atMin) && atMin.size === 11 && atMin.decreaseDisabled;
+
+  // Leave a known mid size to carry through the two persistence checks.
+  let chosen = atMin;
+  for (let guard = 0; chosen && chosen.size < 17 && guard < 6; guard += 1) {
+    chosen = await stepFontSize(cdp, 'larger', chosen.size + 2);
+  }
+
+  // A pointer selection would first dismiss the transient window, so make the
+  // next selection without a pointer-down and use the translate shortcut.
+  const beforeSecond = await windowState(cdp);
+  await cdp.evaluate(
+    '(() => {' +
+      '  const page = document.querySelector("[data-page-index]");' +
+      '  const spans = [...page.querySelectorAll(".textLayer span")].filter((span) => (span.textContent || "").trim().length > 20);' +
+      '  const span = spans[Math.min(2, spans.length - 1)];' +
+      '  if (!span || !span.firstChild) return false;' +
+      '  const range = document.createRange();' +
+      '  range.setStart(span.firstChild, 1);' +
+      '  range.setEnd(span.firstChild, Math.min(12, span.firstChild.textContent.length));' +
+      '  const selection = window.getSelection();' +
+      '  selection.removeAllRanges();' +
+      '  selection.addRange(range);' +
+      '  document.dispatchEvent(new Event("selectionchange"));' +
+      '  return true;' +
+      '})()',
+  );
+  await sleep(400);
+  await cdp.pressKey('E', { modifiers: 10, code: 'KeyE', keyCode: 69 }); // Ctrl+Shift+E
+  try {
+    await cdp.waitFor(
+      '(() => {' +
+        '  const el = document.querySelector("[data-testid=translation-window]");' +
+        '  return Boolean(el) && el.dataset.translationId !== ' + JSON.stringify(beforeSecond.translationId) + ';' +
+        '})()',
+      15000,
+      'the next translation to replace the content',
+    );
+  } catch (error) {
+    // Reported by the assertion below.
+  }
+  await waitForTranslationText(cdp, 15000).catch(() => null);
+  await sleep(250);
+  const afterSecond = await fontSizeState(cdp);
+  const survivedSecond = Boolean(afterSecond) && afterSecond.size === 17;
+
+  // Reload: mark the old document first so nothing below can pass against it,
+  // then require a fresh one. The mock profile seed is idempotent, so the app
+  // has to hydrate the stored preference instead of being re-seeded.
+  await cdp.evaluate('window.__xpdfBeforeReload = true');
+  await cdp.navigate(url);
+  await cdp.waitFor(
+    'typeof window.__xpdfBeforeReload === "undefined" && document.readyState === "complete"',
+    60000,
+    'a new document after the reload',
+  );
+  await cdp.waitFor(READY, 60000, 'page ready after reload');
+  await cdp.waitFor(
+    'document.querySelector("[data-page-index] canvas")?.width > 0',
+    30000,
+    'reader canvas after reload',
+  );
+  await sleep(1400);
+  const reopened = await translate(cdp);
+  const afterReload = reopened.ok
+    ? await waitForTranslationText(cdp, 15000)
+        .then(() => fontSizeState(cdp))
+        .catch(() => null)
+    : null;
+  const survivedReload = Boolean(afterReload) && afterReload.size === 17;
+
+  const ok =
+    atDefault &&
+    at17 &&
+    maxReached &&
+    minReached &&
+    insideAtMax &&
+    survivedSecond &&
+    survivedReload;
+  recorder.record(
+    'font-size-adjust',
+    ok,
+    'default ' + (state ? state.size : '?') + '; stepped 15 then 17 (' + at17 + '); max ' + (atMax ? atMax.size + ' disabled ' + atMax.increaseDisabled : 'missing') + ' inside ' + insideAtMax + '; min ' + (atMin ? atMin.size + ' disabled ' + atMin.decreaseDisabled : 'missing') + '; second translation kept 17 ' + survivedSecond + '; reload kept 17 ' + survivedReload,
+  );
+  await cdp.screenshot(shots + '/' + documentName + '-font-size-persisted.png');
+  await dismissWindow(cdp);
+  return ok;
+}
+
+/**
  * Content growth must never push the footer or the resize handle off-screen.
  * Drags the still-short window to the bottom while it streams, then checks
  * every later landing spot stays inside the app window.
@@ -844,6 +1026,9 @@ async function runDocument(cdp, document_) {
     () => scenarioAutoHeightClamp(cdp, SHOTS),
     () => scenarioResizedSizeSurvives(cdp, SHOTS),
     () => scenarioAppResize(cdp),
+    // Last: it changes a persisted preference (and reloads the page), which the
+    // following document run deliberately starts from.
+    () => scenarioFontSizeAdjust(cdp, SHOTS, document_.url),
   ];
   for (const step of steps) {
     try {

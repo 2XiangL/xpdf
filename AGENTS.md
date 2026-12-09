@@ -21,6 +21,7 @@ From `app/`, `pnpm test` and `pnpm build` (typecheck + production build) are the
 | document loading, pdf.js assets | `tests/pdfjs-assets.test.ts` | `pnpm check:scan` |
 | prompt, protocol mapping, error taxonomy | `tests/translation-service.test.ts`, `tests/protocols.test.ts` | none |
 | translation session, window state | `tests/translation-session.test.ts`, `tests/window-geometry.test.ts` | `pnpm check:window` |
+| translation window content size | `tests/translation-font-size.test.ts` | `pnpm check:window`, `pnpm capture:ui` |
 | selection, placement, text layer | `tests/selection-action.test.ts`, `tests/text-layer-selection.test.ts` | `pnpm check:selection` |
 | stream transport | `tests/provider-stream.test.ts`, `tests/electron-platform.test.ts` | `pnpm check:streaming`, desktop run against `pnpm mock:provider` |
 | UI, layout, i18n | none — component behaviour is deliberately not unit-tested | `pnpm build`, `pnpm capture:ui` |

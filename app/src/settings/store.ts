@@ -6,11 +6,17 @@ import type {
   TargetLanguage,
   UiLanguage,
 } from '@/platform/types';
+import {
+  DEFAULT_TRANSLATION_FONT_SIZE,
+  normalizeTranslationFontSize,
+} from '@/translation/fontSize';
 
 export interface Preferences {
   uiLanguage: UiLanguage;
   targetLanguage: TargetLanguage;
   contextMode: ContextMode;
+  /** The floating translation window's content size, in px. */
+  translationFontSize: number;
   activeProfileId: string | null;
   profiles: AiProfile[];
 }
@@ -19,6 +25,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   uiLanguage: 'zh-CN',
   targetLanguage: 'zh-CN',
   contextMode: 'paragraph',
+  translationFontSize: DEFAULT_TRANSLATION_FONT_SIZE,
   activeProfileId: null,
   profiles: [],
 };
@@ -32,6 +39,7 @@ export interface SettingsState extends Preferences {
   setUiLanguage: (language: UiLanguage) => void;
   setTargetLanguage: (language: TargetLanguage) => void;
   setContextMode: (mode: ContextMode) => void;
+  setTranslationFontSize: (size: number) => void;
   addProfile: (profile: AiProfile) => void;
   updateProfile: (
     id: string,
@@ -51,6 +59,7 @@ function schedulePersist(get: () => SettingsState): void {
       uiLanguage: state.uiLanguage,
       targetLanguage: state.targetLanguage,
       contextMode: state.contextMode,
+      translationFontSize: state.translationFontSize,
       activeProfileId: state.activeProfileId,
       profiles: state.profiles,
     };
@@ -74,6 +83,9 @@ function normalizePreferences(
     uiLanguage: merged.uiLanguage === 'en' ? 'en' : 'zh-CN',
     targetLanguage: merged.targetLanguage === 'en' ? 'en' : 'zh-CN',
     contextMode: merged.contextMode === 'selection' ? 'selection' : 'paragraph',
+    // Preferences from before the font-size feature have no value here; the
+    // normalizer turns that (or anything corrupt) into the default size.
+    translationFontSize: normalizeTranslationFontSize(merged.translationFontSize),
     activeProfileId,
     profiles,
   };
@@ -99,6 +111,11 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
 
   setContextMode: (mode) => {
     set({ contextMode: mode });
+    schedulePersist(get);
+  },
+
+  setTranslationFontSize: (size) => {
+    set({ translationFontSize: normalizeTranslationFontSize(size) });
     schedulePersist(get);
   },
 
