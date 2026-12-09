@@ -4,6 +4,7 @@
 **Date:** 2026-11-28
 **Working title:** XPDF
 **Supersedes in part:** spec 0001 (AI-first PDF reader MVP) — the selection action, translation surface, pin/unpin rules, cancelled-state handling, zoom/text-layer behaviour and streaming transport.
+**Extended by:** `docs/specs/0003-translation-window-font-size.md` — a reader-adjustable content size for the floating translation window. The session-only rule below still covers mode, geometry and translation content; the font-size preference is an app preference.
 **Provenance:** Settled in a four-round design interview on 2026-11-28 covering the selection action, pin mode, streaming and window lifecycle. Every recommended answer was accepted; there are no open product questions outstanding.
 
 ---
