@@ -1,26 +1,15 @@
 // @vitest-environment jsdom
 import { beforeEach, describe, expect, it } from 'vitest';
 import type {
-  AiProfile,
   ElectronBridge,
   StreamEvent,
   StreamStartPayload,
 } from '@/platform/types';
 import { createElectronPlatform } from '@/platform/electron';
 import { NetworkError } from '@/providers/errors';
+import { makeProfile } from './support/profile';
 
-const profile: AiProfile = {
-  id: 'profile-demo',
-  name: 'DeepSeek',
-  presetId: 'deepseek',
-  protocol: 'openai-chat',
-  baseUrl: 'https://api.deepseek.com/v1',
-  model: 'deepseek-chat',
-  modelKind: 'general',
-  customInstructions: '',
-  createdAt: 0,
-  updatedAt: 0,
-};
+const profile = makeProfile({ id: 'profile-demo' });
 
 interface FakeHost extends ElectronBridge {
   emit: (event: StreamEvent) => void;

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { AiClient, AiProfile, AiStreamRequest } from '@/platform/types';
+import type { AiClient, AiStreamRequest } from '@/platform/types';
 import { AiError } from '@/platform/types';
 import { ProviderHttpError } from '@/providers/errors';
 import {
@@ -11,19 +11,11 @@ import {
   normalizeTranslationError,
   translateSelection,
 } from '@/translation/service';
+import { makeProfile } from './support/profile';
 
-const profile: AiProfile = {
-  id: 'profile-1',
-  name: 'DeepSeek',
-  presetId: 'deepseek',
-  protocol: 'openai-chat',
-  baseUrl: 'https://api.deepseek.com/v1',
-  model: 'deepseek-chat',
-  modelKind: 'general',
+const profile = makeProfile({
   customInstructions: 'Keep technical terms in English.',
-  createdAt: 0,
-  updatedAt: 0,
-};
+});
 
 interface FakeClient {
   client: AiClient;

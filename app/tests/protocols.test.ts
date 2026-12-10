@@ -7,20 +7,16 @@ import {
   parseSseBlock,
   sseEvents,
 } from '@/providers/protocols';
+import { makeProfile } from './support/profile';
 
-const profile = (overrides: Partial<AiProfile> = {}): AiProfile => ({
-  id: 'profile-1',
-  name: 'Test provider',
-  presetId: 'custom',
-  protocol: 'openai-chat',
-  baseUrl: 'https://api.example.com/v1',
-  model: 'test-model',
-  modelKind: 'general',
-  customInstructions: '',
-  createdAt: 0,
-  updatedAt: 0,
-  ...overrides,
-});
+const profile = (overrides: Partial<AiProfile> = {}): AiProfile =>
+  makeProfile({
+    name: 'Test provider',
+    presetId: 'custom',
+    baseUrl: 'https://api.example.com/v1',
+    model: 'test-model',
+    ...overrides,
+  });
 
 const messages: ChatMessage[] = [
   { role: 'system', content: 'Translate into Simplified Chinese.' },

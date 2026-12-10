@@ -15,10 +15,15 @@ import { useT, type TFunction } from '@/i18n';
 import { notify } from '@/app/notify';
 import { normalizeTranslationError } from '@/translation/service';
 import { TimeoutError } from '@/providers/errors';
-import { suggestModelKind } from '@/providers/modelKind';
+import {
+  initialModelKind,
+  modelKindAfterModelChange,
+  modelKindAfterUserChoice,
+  type ModelKindField,
+} from '@/providers/modelKind';
 import { PROTOCOL_OPTIONS, PROVIDER_PRESETS, presetById } from '@/providers/presets';
 import { Button, Field, Select, TextInput } from '@/ui/controls';
-import { createProfile, useSettingsStore } from './store';
+import { createProfile, useSettingsStore, type ProfileDraft } from './store';
 
 function describeError(error: unknown, t: TFunction): string {
   const normalized = normalizeTranslationError(
@@ -62,7 +67,7 @@ interface FormState {
   protocol: ProviderProtocol;
   baseUrl: string;
   model: string;
-  modelKind: ModelKind;
+  modelKind: ModelKindField;
   customInstructions: string;
 }
 
@@ -75,7 +80,7 @@ function defaultForm(): FormState {
     protocol: preset?.protocol ?? 'openai-chat',
     baseUrl: preset?.baseUrl ?? '',
     model,
-    modelKind: suggestModelKind(model),
+    modelKind: initialModelKind(null, model),
     customInstructions: '',
   };
 }
@@ -87,7 +92,7 @@ function formFromProfile(profile: AiProfile): FormState {
     protocol: profile.protocol,
     baseUrl: profile.baseUrl,
     model: profile.model,
-    modelKind: profile.modelKind,
+    modelKind: initialModelKind(profile, profile.model),
     customInstructions: profile.customInstructions,
   };
 }
@@ -128,9 +133,6 @@ function ProfileForm({
   const [form, setForm] = useState<FormState>(() =>
     initial ? formFromProfile(initial) : defaultForm(),
   );
-  // The kind is suggested from the model id until the user picks one; after
-  // that the explicit choice sticks, even when the model field changes.
-  const [kindTouched, setKindTouched] = useState(false);
   const [apiKey, setApiKey] = useState('');
   const [keyHint, setKeyHint] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -158,7 +160,7 @@ function ProfileForm({
     setForm((previous) => ({
       ...previous,
       model,
-      modelKind: kindTouched ? previous.modelKind : suggestModelKind(model),
+      modelKind: modelKindAfterModelChange(previous.modelKind, model),
     }));
   };
 
@@ -173,7 +175,7 @@ function ProfileForm({
         protocol: preset.protocol,
         baseUrl: preset.baseUrl,
         model,
-        modelKind: kindTouched ? previous.modelKind : suggestModelKind(model),
+        modelKind: modelKindAfterModelChange(previous.modelKind, model),
         name:
           previous.name.trim().length === 0 || previous.name === previous.presetId
             ? preset.label
@@ -182,15 +184,20 @@ function ProfileForm({
     });
   };
 
-  const draftProfile = (): AiProfile => ({
-    id: initial?.id ?? 'draft',
+  /** The editable profile fields, shared by the draft, update and create paths. */
+  const profileFields = (): ProfileDraft => ({
     name: form.name.trim(),
     presetId: form.presetId,
     protocol: form.protocol,
     baseUrl: form.baseUrl.trim(),
     model: form.model.trim(),
-    modelKind: form.modelKind,
+    modelKind: form.modelKind.kind,
     customInstructions: form.customInstructions,
+  });
+
+  const draftProfile = (): AiProfile => ({
+    id: initial?.id ?? 'draft',
+    ...profileFields(),
     createdAt: initial?.createdAt ?? Date.now(),
     updatedAt: Date.now(),
   });
@@ -237,7 +244,7 @@ function ProfileForm({
       );
       setModels(list);
       if (list.length > 0 && !list.includes(form.model)) {
-        patch({ model: list[0] ?? form.model });
+        patchModel(list[0] ?? form.model);
       }
     } catch (error) {
       setTestFailure(describeError(error, t));
@@ -275,28 +282,12 @@ function ProfileForm({
   const onSave = async () => {
     if (!ensureValid()) return;
     if (initial) {
-      updateProfile(initial.id, {
-        name: form.name.trim(),
-        presetId: form.presetId,
-        protocol: form.protocol,
-        baseUrl: form.baseUrl.trim(),
-        model: form.model.trim(),
-        modelKind: form.modelKind,
-        customInstructions: form.customInstructions,
-      });
+      updateProfile(initial.id, profileFields());
       if (apiKey.trim()) {
         await platform.secrets.setKey(initial.id, apiKey.trim());
       }
     } else {
-      const profile = createProfile({
-        name: form.name.trim(),
-        presetId: form.presetId,
-        protocol: form.protocol,
-        baseUrl: form.baseUrl.trim(),
-        model: form.model.trim(),
-        modelKind: form.modelKind,
-        customInstructions: form.customInstructions,
-      });
+      const profile = createProfile(profileFields());
       addProfile(profile);
       setActiveProfile(profile.id);
       if (apiKey.trim()) {
@@ -428,10 +419,14 @@ function ProfileForm({
             hint={t('settings.ai.modelKind.hint')}
           >
             <Select
-              value={form.modelKind}
+              data-testid="ai-model-kind"
+              value={form.modelKind.kind}
               onChange={(event) => {
-                setKindTouched(true);
-                patch({ modelKind: event.target.value as ModelKind });
+                patch({
+                  modelKind: modelKindAfterUserChoice(
+                    event.target.value as ModelKind,
+                  ),
+                });
               }}
             >
               <option value="general">
@@ -568,9 +563,6 @@ export function AiSettings() {
                   <span className="truncate text-[11px] text-ink-3">
                     {protocolLabel(t, profile.protocol)} · {hostOf(profile.baseUrl)} ·{' '}
                     {profile.model}
-                    {profile.modelKind === 'translation'
-                      ? ` · ${t('settings.ai.translationOnly')}`
-                      : ''}
                   </span>
                 </div>
                 {!active ? (

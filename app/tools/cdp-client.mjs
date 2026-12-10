@@ -292,6 +292,39 @@ export class Cdp {
 }
 
 /**
+ * Types into a React-controlled input the way a user would: set the native value
+ * through the prototype setter, then dispatch the input event React listens to
+ * (assigning `input.value` alone is ignored by the controlled input).
+ */
+export async function setInputValue(cdp, selector, value) {
+  const applied = await cdp.evaluate(
+    "(() => {" +
+      "  const input = document.querySelector(" + JSON.stringify(selector) + ");" +
+      "  if (!input) return false;" +
+      "  const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value').set;" +
+      "  setter.call(input, " + JSON.stringify(value) + ");" +
+      "  input.dispatchEvent(new Event('input', { bubbles: true }));" +
+      "  return true;" +
+      "})()",
+  );
+  if (!applied) throw new Error('input not found: ' + selector);
+}
+
+/** Picks an option in a React-controlled <select> and fires React's change event. */
+export async function setSelectValue(cdp, selector, value) {
+  const applied = await cdp.evaluate(
+    "(() => {" +
+      "  const select = document.querySelector(" + JSON.stringify(selector) + ");" +
+      "  if (!select) return false;" +
+      "  select.value = " + JSON.stringify(value) + ";" +
+      "  select.dispatchEvent(new Event('change', { bubbles: true }));" +
+      "  return true;" +
+      "})()",
+  );
+  if (!applied) throw new Error('select not found: ' + selector);
+}
+
+/**
  * Deterministic mock AI profile seeded into localStorage before the app loads.
  * The seed only runs when preferences are absent, so a scenario can change a
  * preference (for example the translation font size), reload the page and prove

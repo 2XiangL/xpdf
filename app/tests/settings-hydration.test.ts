@@ -1,10 +1,15 @@
 // @vitest-environment jsdom
-// Seam: settings hydration. Older profiles were stored without a model kind;
-// hydrating them classifies the kind from the model id, while any stored choice
-// (including a user override) wins.
-import { describe, expect, it } from 'vitest';
-import type { AiProfile } from '@/platform/types';
-import { useSettingsStore } from '@/settings/store';
+//
+// Seam: settings hydration (spec 0001's Testing Decisions). The persisted
+// preferences come back from the platform's versioned storage into the settings
+// store: profiles saved before the model kind existed are classified from their
+// model id, a stored choice wins, and malformed entries do not abort startup.
+// The browser platform's localStorage stands in for the desktop settings file;
+// what only a real desktop run can prove is the app restarting against the real
+// settings file, which is review evidence rather than a jsdom test.
+import { beforeEach, describe, expect, it } from 'vitest';
+import { platform } from '@/platform';
+import { DEFAULT_PREFERENCES, loadPreferences, useSettingsStore } from '@/settings/store';
 
 const legacyProfile = {
   id: 'profile-1',
@@ -16,20 +21,48 @@ const legacyProfile = {
   customInstructions: '',
   createdAt: 0,
   updatedAt: 0,
-} as AiProfile;
+};
+
+async function storePreferences(data: unknown): Promise<void> {
+  await platform.storage.set('preferences', { version: 1, data });
+}
 
 describe('settings hydration', () => {
-  it('classifies a profile saved before the model kind existed', () => {
-    useSettingsStore.getState().hydrate({ profiles: [legacyProfile] });
+  beforeEach(() => {
+    window.localStorage.clear();
+    useSettingsStore.setState({ ...DEFAULT_PREFERENCES, hydrated: false });
+  });
+
+  it('classifies a profile saved before the model kind existed', async () => {
+    await storePreferences({ profiles: [legacyProfile] });
+    await loadPreferences();
+    expect(useSettingsStore.getState().hydrated).toBe(true);
     expect(useSettingsStore.getState().profiles[0]?.modelKind).toBe(
       'translation',
     );
   });
 
-  it('keeps an explicit stored kind so a manual override survives', () => {
-    useSettingsStore.getState().hydrate({
-      profiles: [{ ...legacyProfile, modelKind: 'general' }],
-    });
+  it('keeps an explicit stored kind so a manual override survives a reload', async () => {
+    await storePreferences({ profiles: [{ ...legacyProfile, modelKind: 'general' }] });
+    await loadPreferences();
     expect(useSettingsStore.getState().profiles[0]?.modelKind).toBe('general');
+  });
+
+  it('drops malformed stored profiles instead of failing to start', async () => {
+    await storePreferences({
+      profiles: [
+        null,
+        'not-a-profile',
+        { model: 42 },
+        { ...legacyProfile, model: 42 },
+      ],
+    });
+    await expect(loadPreferences()).resolves.toBeUndefined();
+    const profiles = useSettingsStore.getState().profiles;
+    expect(profiles.map((profile) => profile.id)).toEqual(['profile-1']);
+    // A stored model of the wrong type cannot name a family, so it becomes the
+    // empty id (the user re-enters it) and classifies as general-purpose.
+    expect(profiles[0]?.model).toBe('');
+    expect(profiles[0]?.modelKind).toBe('general');
   });
 });
