@@ -29,6 +29,11 @@
 //   14-window-closed.png             closed window (pin mode ended)
 //   15-transient-error.png           transient window in the error state
 //   16-settings-ai.png               settings: AI providers
+//   16b-settings-ai-edit.png         settings: edit an existing profile
+//   16c-settings-ai-model-kind-prefill.png  add dialog, model id pre-fills the kind
+//   16d-settings-ai-model-kind-override.png picked kind survives a model edit
+//   16e-settings-ai-model-picker.png  fetched model list in the picker
+//   16f-settings-ai-test-ok.png      connection test succeeds
 //   17-settings-general.png          settings: General (demo state control)
 //   18-reader-long.png               long document (40 pages)
 //
@@ -43,6 +48,8 @@ import {
   launchChrome,
   measureLines,
   selectLine,
+  setInputValue,
+  setSelectValue,
   waitForGone,
   windowState,
 } from './cdp-client.mjs';
@@ -226,6 +233,21 @@ async function clickButton(cdp, label) {
       "  button.click();" +
       "  return true;" +
       "})()",
+  );
+}
+
+async function waitForDialog(cdp, title, timeoutMs) {
+  await cdp.waitFor(
+    'document.body.innerText.includes(' + JSON.stringify(title) + ')',
+    timeoutMs ?? 8000,
+    'dialog ' + title,
+  );
+  await sleep(250);
+}
+
+async function modelKindValue(cdp) {
+  return cdp.evaluate(
+    "(() => { const select = document.querySelector('[data-testid=ai-model-kind]'); return select ? select.value : null; })()",
   );
 }
 
@@ -508,10 +530,71 @@ async function main() {
     await sleep(400);
     await shot(cdp, '15-transient-error.png');
 
+    // The connection test below must succeed, so the forced error state goes
+    // back to normal before the settings screenshots.
+    const normalDemo = await setDemoState(cdp, 'normal');
+    assert(normalDemo === 'normal', 'normal demo state was not restored');
+
     await goSettings(cdp);
     await clickNav(cdp, 'AI providers');
     await sleep(400);
     await shot(cdp, '16-settings-ai.png');
+
+    // Profile editor evidence (review inventory: add/edit with presets, model
+    // picker, test connection; model-kind select, labels and hint).
+    assert(await clickButton(cdp, 'Edit'), 'Edit profile button not found');
+    await waitForDialog(cdp, 'Edit AI provider');
+    await shot(cdp, '16b-settings-ai-edit.png');
+    assert(await clickButton(cdp, 'Cancel'), 'editor Cancel button not found');
+    await sleep(250);
+
+    assert(await clickButton(cdp, 'Add provider'), 'Add provider button not found');
+    await waitForDialog(cdp, 'Add AI provider');
+    await setInputValue(cdp, 'input[placeholder="DeepSeek"]', 'Hunyuan MT');
+    await setInputValue(
+      cdp,
+      'input[placeholder="e.g. deepseek-chat"]',
+      'tencent/Hunyuan-MT-7B',
+    );
+    await sleep(200);
+    assert(
+      (await modelKindValue(cdp)) === 'translation',
+      'a translation-only model id did not pre-fill the model kind',
+    );
+    await shot(cdp, '16c-settings-ai-model-kind-prefill.png');
+
+    // A picked kind must survive the next model edit; the pre-fix editor
+    // re-ran the classifier and silently overwrote it.
+    await setSelectValue(cdp, '[data-testid=ai-model-kind]', 'general');
+    await sleep(120);
+    await setInputValue(cdp, 'input[placeholder="e.g. deepseek-chat"]', 'Qwen/Qwen-MT');
+    await sleep(200);
+    assert(
+      (await modelKindValue(cdp)) === 'general',
+      'editing the model overwrote the user-picked model kind',
+    );
+    await shot(cdp, '16d-settings-ai-model-kind-override.png');
+
+    assert(await clickButton(cdp, 'Fetch models'), 'Fetch models button not found');
+    await cdp.waitFor(
+      "(() => Array.from(document.querySelectorAll('select')).some((el) => Array.from(el.options).some((option) => option.value === 'deepseek-flash')))()",
+      10000,
+      'model picker',
+    );
+    await sleep(300);
+    await shot(cdp, '16e-settings-ai-model-picker.png');
+
+    assert(await clickButton(cdp, 'Test connection'), 'Test connection button not found');
+    await cdp.waitFor(
+      "document.body.innerText.includes('Connected ·')",
+      20000,
+      'connection test result',
+    );
+    await sleep(300);
+    await shot(cdp, '16f-settings-ai-test-ok.png');
+    assert(await clickButton(cdp, 'Cancel'), 'editor Cancel button not found');
+    await sleep(250);
+
     await clickNav(cdp, 'General');
     await sleep(400);
     await shot(cdp, '17-settings-general.png');

@@ -6,6 +6,7 @@ import type {
   TargetLanguage,
   UiLanguage,
 } from '@/platform/types';
+import { resolveModelKind } from '@/providers/modelKind';
 import {
   DEFAULT_TRANSLATION_FONT_SIZE,
   normalizeTranslationFontSize,
@@ -33,6 +34,9 @@ export const DEFAULT_PREFERENCES: Preferences = {
 const STORAGE_KEY = 'preferences';
 const STORAGE_VERSION = 1;
 
+/** The editable fields of a profile: everything except identity and timestamps. */
+export type ProfileDraft = Omit<AiProfile, 'id' | 'createdAt' | 'updatedAt'>;
+
 export interface SettingsState extends Preferences {
   hydrated: boolean;
   hydrate: (preferences?: Partial<Preferences>) => void;
@@ -41,10 +45,7 @@ export interface SettingsState extends Preferences {
   setContextMode: (mode: ContextMode) => void;
   setTranslationFontSize: (size: number) => void;
   addProfile: (profile: AiProfile) => void;
-  updateProfile: (
-    id: string,
-    patch: Partial<Omit<AiProfile, 'id' | 'createdAt'>>,
-  ) => void;
+  updateProfile: (id: string, patch: Partial<ProfileDraft>) => void;
   removeProfile: (id: string) => void;
   setActiveProfile: (id: string | null) => void;
 }
@@ -70,11 +71,38 @@ function schedulePersist(get: () => SettingsState): void {
   }, 120);
 }
 
+/**
+ * Older profiles have no stored model kind. Deriving it from the model id on
+ * hydrate upgrades them automatically (the reported Hunyuan-MT profile starts
+ * sending only the selection instead of its paragraph); a stored choice always
+ * wins so a manual override survives.
+ *
+ * Stored data is untrusted input. An entry that is not an object or has no
+ * usable id is dropped; a model of the wrong type is repaired to the empty id.
+ * Other fields pass through as before — `hydrate` runs unguarded during
+ * startup, so it must not throw.
+ */
+function normalizeProfile(value: unknown): AiProfile | null {
+  if (!value || typeof value !== 'object') return null;
+  const profile = value as Partial<AiProfile>;
+  if (typeof profile.id !== 'string' || profile.id.length === 0) return null;
+  const model = typeof profile.model === 'string' ? profile.model : '';
+  return {
+    ...profile,
+    model,
+    modelKind: resolveModelKind(model, profile.modelKind),
+  } as AiProfile;
+}
+
 function normalizePreferences(
   preferences: Partial<Preferences> | undefined,
 ): Preferences {
   const merged: Preferences = { ...DEFAULT_PREFERENCES, ...preferences };
-  const profiles = Array.isArray(merged.profiles) ? merged.profiles : [];
+  const profiles = Array.isArray(merged.profiles)
+    ? merged.profiles
+        .map(normalizeProfile)
+        .filter((profile): profile is AiProfile => profile !== null)
+    : [];
   const activeProfileId =
     merged.activeProfileId && profiles.some((p) => p.id === merged.activeProfileId)
       ? merged.activeProfileId
@@ -161,14 +189,7 @@ export function selectActiveProfile(state: SettingsState): AiProfile | null {
   return state.profiles.find((profile) => profile.id === state.activeProfileId) ?? null;
 }
 
-export function createProfile(input: {
-  name: string;
-  presetId: string;
-  protocol: AiProfile['protocol'];
-  baseUrl: string;
-  model: string;
-  customInstructions: string;
-}): AiProfile {
+export function createProfile(input: ProfileDraft): AiProfile {
   const now = Date.now();
   return {
     id: crypto.randomUUID(),
@@ -177,6 +198,7 @@ export function createProfile(input: {
     protocol: input.protocol,
     baseUrl: input.baseUrl,
     model: input.model,
+    modelKind: input.modelKind,
     customInstructions: input.customInstructions,
     createdAt: now,
     updatedAt: now,

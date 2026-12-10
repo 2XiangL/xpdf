@@ -105,7 +105,7 @@ export const zhCN: Messages = {
   'settings.general.contextMode.paragraph': '段落上下文（翻译更准确）',
   'settings.general.contextMode.selection': '仅选中文本（更私密）',
   'settings.general.contextHint':
-    '段落模式会把选区所在的段落一并发送给 AI；仅选中文本模式只发送选中的内容。',
+    '段落模式会把选区所在的段落一并发送给 AI（标记为翻译专用的模型除外）；仅选中文本模式不发送段落，文档标题始终作为背景发送。',
   'settings.general.demo': '模拟状态（仅开发）',
   'settings.general.demo.hint': '控制开发模式下模拟的 AI 响应，仅影响本机演示。',
   'settings.general.target.zh-CN': '简体中文',
@@ -141,6 +141,11 @@ export const zhCN: Messages = {
   'settings.ai.field.protocol': '接口协议',
   'settings.ai.field.baseUrl': 'Base URL',
   'settings.ai.field.model': '模型',
+  'settings.ai.field.modelKind': '模型类型',
+  'settings.ai.modelKind.general': '通用大模型',
+  'settings.ai.modelKind.translation': '翻译专用模型（不发送段落上下文）',
+  'settings.ai.modelKind.hint':
+    'Hunyuan-MT、Qwen-MT、NLLB 等纯翻译模型会把请求里的段落背景也一起翻译；选择此项后，段落上下文模式不发送段落，但文档标题仍作为背景发送。',
   'settings.ai.field.key': 'API Key',
   'settings.ai.field.keyPlaceholder': '粘贴 API Key',
   'settings.ai.field.instructions': '自定义指令（可选）',
@@ -284,7 +289,7 @@ export const en: Messages = {
   'settings.general.contextMode.paragraph': 'Paragraph context (better translations)',
   'settings.general.contextMode.selection': 'Selection only (more private)',
   'settings.general.contextHint':
-    'Paragraph mode sends the paragraph around the selection to the provider; selection-only sends nothing else.',
+    'Paragraph mode sends the paragraph around the selection to the provider (except for models marked translation-only); selection-only mode sends no paragraph. The document title is always sent as background.',
   'settings.general.demo': 'Demo state (development only)',
   'settings.general.demo.hint': 'Controls the simulated AI response while developing.',
   'settings.general.target.zh-CN': 'Simplified Chinese',
@@ -320,6 +325,12 @@ export const en: Messages = {
   'settings.ai.field.protocol': 'Protocol',
   'settings.ai.field.baseUrl': 'Base URL',
   'settings.ai.field.model': 'Model',
+  'settings.ai.field.modelKind': 'Model type',
+  'settings.ai.modelKind.general': 'General-purpose model',
+  'settings.ai.modelKind.translation':
+    'Translation-only model (no paragraph context)',
+  'settings.ai.modelKind.hint':
+    'Translation-only models such as Hunyuan-MT, Qwen-MT and NLLB translate any passage in the request. With this setting, paragraph context mode sends no paragraph; the document title is still sent as background.',
   'settings.ai.field.key': 'API key',
   'settings.ai.field.keyPlaceholder': 'Paste the API key',
   'settings.ai.field.instructions': 'Custom instructions (optional)',

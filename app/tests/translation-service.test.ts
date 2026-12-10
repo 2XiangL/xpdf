@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { AiClient, AiProfile, AiStreamRequest } from '@/platform/types';
+import type { AiClient, AiStreamRequest } from '@/platform/types';
 import { AiError } from '@/platform/types';
 import { ProviderHttpError } from '@/providers/errors';
 import {
@@ -11,18 +11,11 @@ import {
   normalizeTranslationError,
   translateSelection,
 } from '@/translation/service';
+import { makeProfile } from './support/profile';
 
-const profile: AiProfile = {
-  id: 'profile-1',
-  name: 'DeepSeek',
-  presetId: 'deepseek',
-  protocol: 'openai-chat',
-  baseUrl: 'https://api.deepseek.com/v1',
-  model: 'deepseek-chat',
+const profile = makeProfile({
   customInstructions: 'Keep technical terms in English.',
-  createdAt: 0,
-  updatedAt: 0,
-};
+});
 
 interface FakeClient {
   client: AiClient;
@@ -62,12 +55,13 @@ const baseRequest = (overrides: Partial<Parameters<typeof translateSelection>[0]
 });
 
 describe('translation prompt', () => {
-  it('includes the title and paragraph context in paragraph mode', () => {
+  it('sends the title and paragraph context as system background, never in the user message', () => {
     const messages = buildTranslationMessages({
       title: 'Reading with AI',
       selection: 'The quick brown fox',
       paragraph: 'Surrounding context.',
       contextMode: 'paragraph',
+      modelKind: 'general',
       targetLanguage: 'zh-CN',
       customInstructions: 'Formal tone.',
     });
@@ -75,9 +69,26 @@ describe('translation prompt', () => {
     expect(messages[0]?.role).toBe('system');
     expect(messages[0]?.content).toContain('Simplified Chinese');
     expect(messages[0]?.content).toContain('Formal tone.');
-    expect(messages[1]?.content).toContain('Reading with AI');
-    expect(messages[1]?.content).toContain('Surrounding context.');
-    expect(messages[1]?.content).toContain('The quick brown fox');
+    expect(messages[0]?.content).toContain('Reading with AI');
+    expect(messages[0]?.content).toContain('Surrounding context.');
+    // Translation-specialised models (e.g. Hunyuan-MT) translate the whole
+    // user message, so it must carry the selection and nothing else.
+    expect(messages[1]).toEqual({ role: 'user', content: 'The quick brown fox' });
+  });
+
+  it('drops the paragraph for a translation-only model, keeping the title', () => {
+    const messages = buildTranslationMessages({
+      title: 'Reading with AI',
+      selection: 'The quick brown fox',
+      paragraph: 'Surrounding context.',
+      contextMode: 'paragraph',
+      modelKind: 'translation',
+      targetLanguage: 'zh-CN',
+      customInstructions: '',
+    });
+    expect(messages[0]?.content).toContain('Reading with AI');
+    expect(messages[0]?.content).not.toContain('Surrounding context.');
+    expect(messages[1]).toEqual({ role: 'user', content: 'The quick brown fox' });
   });
 
   it('omits paragraph context in selection-only mode', () => {
@@ -86,11 +97,14 @@ describe('translation prompt', () => {
       selection: 'The quick brown fox',
       paragraph: 'Surrounding context.',
       contextMode: 'selection',
+      modelKind: 'general',
       targetLanguage: 'en',
       customInstructions: '',
     });
-    expect(messages[1]?.content).not.toContain('Surrounding context.');
     expect(messages[0]?.content).toContain('English');
+    expect(messages[0]?.content).toContain('Reading with AI');
+    expect(messages[0]?.content).not.toContain('Surrounding context.');
+    expect(messages[1]).toEqual({ role: 'user', content: 'The quick brown fox' });
   });
 });
 
@@ -109,8 +123,9 @@ describe('translateSelection', () => {
     for await (const _ of translateSelection(baseRequest(), client)) {
       // drain
     }
-    const userMessage = calls[0]?.messages[1]?.content ?? '';
-    expect(userMessage).toContain('A paragraph about a quick brown fox');
+    const [system, user] = calls[0]?.messages ?? [];
+    expect(system?.content).toContain('A paragraph about a quick brown fox');
+    expect(user).toEqual({ role: 'user', content: 'The quick brown fox' });
 
     const selectionOnly = fakeClient(['ok']);
     for await (const _ of translateSelection(
@@ -119,8 +134,24 @@ describe('translateSelection', () => {
     )) {
       // drain
     }
-    const selectionMessage = selectionOnly.calls[0]?.messages[1]?.content ?? '';
-    expect(selectionMessage).not.toContain('A paragraph about a quick brown fox');
+    const [selectionSystem, selectionUser] = selectionOnly.calls[0]?.messages ?? [];
+    expect(selectionSystem?.content).not.toContain('A paragraph about a quick brown fox');
+    expect(selectionUser).toEqual({ role: 'user', content: 'The quick brown fox' });
+
+    // Translation-only profiles keep paragraph mode but send no paragraph.
+    const translationOnly = fakeClient(['ok']);
+    for await (const _ of translateSelection(
+      baseRequest({ profile: { ...profile, modelKind: 'translation' } }),
+      translationOnly.client,
+    )) {
+      // drain
+    }
+    const [translationSystem, translationUser] =
+      translationOnly.calls[0]?.messages ?? [];
+    expect(translationSystem?.content).not.toContain(
+      'A paragraph about a quick brown fox',
+    );
+    expect(translationUser).toEqual({ role: 'user', content: 'The quick brown fox' });
   });
 
   it('rejects over-long selections before calling the provider', async () => {

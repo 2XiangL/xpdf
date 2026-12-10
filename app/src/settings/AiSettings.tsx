@@ -10,14 +10,20 @@ import {
   X,
 } from 'lucide-react';
 import { platform } from '@/platform';
-import type { AiProfile, ProviderProtocol } from '@/platform/types';
+import type { AiProfile, ModelKind, ProviderProtocol } from '@/platform/types';
 import { useT, type TFunction } from '@/i18n';
 import { notify } from '@/app/notify';
 import { normalizeTranslationError } from '@/translation/service';
 import { TimeoutError } from '@/providers/errors';
+import {
+  initialModelKind,
+  modelKindAfterModelChange,
+  modelKindAfterUserChoice,
+  type ModelKindField,
+} from '@/providers/modelKind';
 import { PROTOCOL_OPTIONS, PROVIDER_PRESETS, presetById } from '@/providers/presets';
 import { Button, Field, Select, TextInput } from '@/ui/controls';
-import { createProfile, useSettingsStore } from './store';
+import { createProfile, useSettingsStore, type ProfileDraft } from './store';
 
 function describeError(error: unknown, t: TFunction): string {
   const normalized = normalizeTranslationError(
@@ -61,17 +67,20 @@ interface FormState {
   protocol: ProviderProtocol;
   baseUrl: string;
   model: string;
+  modelKind: ModelKindField;
   customInstructions: string;
 }
 
 function defaultForm(): FormState {
   const preset = PROVIDER_PRESETS[0];
+  const model = preset?.suggestedModel ?? '';
   return {
     name: '',
     presetId: preset?.id ?? 'custom',
     protocol: preset?.protocol ?? 'openai-chat',
     baseUrl: preset?.baseUrl ?? '',
-    model: preset?.suggestedModel ?? '',
+    model,
+    modelKind: initialModelKind(null, model),
     customInstructions: '',
   };
 }
@@ -83,6 +92,7 @@ function formFromProfile(profile: AiProfile): FormState {
     protocol: profile.protocol,
     baseUrl: profile.baseUrl,
     model: profile.model,
+    modelKind: initialModelKind(profile, profile.model),
     customInstructions: profile.customInstructions,
   };
 }
@@ -146,30 +156,48 @@ function ProfileForm({
     setForm((previous) => ({ ...previous, ...changes }));
   };
 
-  const applyPreset = (presetId: string) => {
-    const preset = presetById(presetId);
-    if (!preset) return;
+  const patchModel = (model: string) => {
     setForm((previous) => ({
       ...previous,
-      presetId,
-      protocol: preset.protocol,
-      baseUrl: preset.baseUrl,
-      model: preset.suggestedModel || previous.model,
-      name:
-        previous.name.trim().length === 0 || previous.name === previous.presetId
-          ? preset.label
-          : previous.name,
+      model,
+      modelKind: modelKindAfterModelChange(previous.modelKind, model),
     }));
   };
 
-  const draftProfile = (): AiProfile => ({
-    id: initial?.id ?? 'draft',
+  const applyPreset = (presetId: string) => {
+    const preset = presetById(presetId);
+    if (!preset) return;
+    setForm((previous) => {
+      const model = preset.suggestedModel || previous.model;
+      return {
+        ...previous,
+        presetId,
+        protocol: preset.protocol,
+        baseUrl: preset.baseUrl,
+        model,
+        modelKind: modelKindAfterModelChange(previous.modelKind, model),
+        name:
+          previous.name.trim().length === 0 || previous.name === previous.presetId
+            ? preset.label
+            : previous.name,
+      };
+    });
+  };
+
+  /** The editable profile fields, shared by the draft, update and create paths. */
+  const profileFields = (): ProfileDraft => ({
     name: form.name.trim(),
     presetId: form.presetId,
     protocol: form.protocol,
     baseUrl: form.baseUrl.trim(),
     model: form.model.trim(),
+    modelKind: form.modelKind.kind,
     customInstructions: form.customInstructions,
+  });
+
+  const draftProfile = (): AiProfile => ({
+    id: initial?.id ?? 'draft',
+    ...profileFields(),
     createdAt: initial?.createdAt ?? Date.now(),
     updatedAt: Date.now(),
   });
@@ -216,7 +244,7 @@ function ProfileForm({
       );
       setModels(list);
       if (list.length > 0 && !list.includes(form.model)) {
-        patch({ model: list[0] ?? form.model });
+        patchModel(list[0] ?? form.model);
       }
     } catch (error) {
       setTestFailure(describeError(error, t));
@@ -254,26 +282,12 @@ function ProfileForm({
   const onSave = async () => {
     if (!ensureValid()) return;
     if (initial) {
-      updateProfile(initial.id, {
-        name: form.name.trim(),
-        presetId: form.presetId,
-        protocol: form.protocol,
-        baseUrl: form.baseUrl.trim(),
-        model: form.model.trim(),
-        customInstructions: form.customInstructions,
-      });
+      updateProfile(initial.id, profileFields());
       if (apiKey.trim()) {
         await platform.secrets.setKey(initial.id, apiKey.trim());
       }
     } else {
-      const profile = createProfile({
-        name: form.name.trim(),
-        presetId: form.presetId,
-        protocol: form.protocol,
-        baseUrl: form.baseUrl.trim(),
-        model: form.model.trim(),
-        customInstructions: form.customInstructions,
-      });
+      const profile = createProfile(profileFields());
       addProfile(profile);
       setActiveProfile(profile.id);
       if (apiKey.trim()) {
@@ -365,7 +379,7 @@ function ProfileForm({
                 <Select
                   value={models.includes(form.model) ? form.model : ''}
                   onChange={(event) => {
-                    if (event.target.value) patch({ model: event.target.value });
+                    if (event.target.value) patchModel(event.target.value);
                   }}
                 >
                   <option value="">{t('settings.ai.modelPick')}</option>
@@ -378,7 +392,7 @@ function ProfileForm({
               ) : null}
               <TextInput
                 value={form.model}
-                onChange={(event) => patch({ model: event.target.value })}
+                onChange={(event) => patchModel(event.target.value)}
                 placeholder={t('settings.ai.modelPlaceholder')}
                 spellCheck={false}
               />
@@ -398,6 +412,30 @@ function ProfileForm({
                   : t('settings.ai.fetchModels')}
               </Button>
             </div>
+          </Field>
+
+          <Field
+            label={t('settings.ai.field.modelKind')}
+            hint={t('settings.ai.modelKind.hint')}
+          >
+            <Select
+              data-testid="ai-model-kind"
+              value={form.modelKind.kind}
+              onChange={(event) => {
+                patch({
+                  modelKind: modelKindAfterUserChoice(
+                    event.target.value as ModelKind,
+                  ),
+                });
+              }}
+            >
+              <option value="general">
+                {t('settings.ai.modelKind.general')}
+              </option>
+              <option value="translation">
+                {t('settings.ai.modelKind.translation')}
+              </option>
+            </Select>
           </Field>
 
           <Field

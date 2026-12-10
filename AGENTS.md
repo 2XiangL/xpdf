@@ -20,6 +20,8 @@ From `app/`, `pnpm test` and `pnpm build` (typecheck + production build) are the
 |---|---|---|
 | document loading, pdf.js assets | `tests/pdfjs-assets.test.ts` | `pnpm check:scan` |
 | prompt, protocol mapping, error taxonomy | `tests/translation-service.test.ts`, `tests/protocols.test.ts` | none |
+| model-kind classification, profile migration, editor kind prefill/override | `tests/model-kind.test.ts` | `pnpm capture:ui` |
+| settings hydration from stored preferences | `tests/settings-hydration.test.ts` | none — a desktop restart against the real settings file |
 | translation session, window state | `tests/translation-session.test.ts`, `tests/window-geometry.test.ts` | `pnpm check:window` |
 | translation window content size | `tests/translation-font-size.test.ts` | `pnpm check:window`, `pnpm capture:ui` |
 | selection, placement, text layer | `tests/selection-action.test.ts`, `tests/text-layer-selection.test.ts` | `pnpm check:selection` |
