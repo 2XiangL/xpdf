@@ -96,6 +96,7 @@ export async function* translateSelection(
     selection: request.selection,
     paragraph: request.paragraph,
     contextMode: request.contextMode,
+    modelKind: request.profile.modelKind,
     targetLanguage: request.targetLanguage,
     customInstructions: request.profile.customInstructions,
   });

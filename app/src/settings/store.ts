@@ -3,9 +3,11 @@ import { platform } from '@/platform';
 import type {
   AiProfile,
   ContextMode,
+  ModelKind,
   TargetLanguage,
   UiLanguage,
 } from '@/platform/types';
+import { resolveModelKind } from '@/providers/modelKind';
 import {
   DEFAULT_TRANSLATION_FONT_SIZE,
   normalizeTranslationFontSize,
@@ -70,11 +72,26 @@ function schedulePersist(get: () => SettingsState): void {
   }, 120);
 }
 
+/**
+ * Older profiles have no stored model kind. Deriving it from the model id on
+ * hydrate upgrades them automatically (the reported Hunyuan-MT profile starts
+ * sending only the selection instead of its paragraph); a stored choice always
+ * wins so a manual override survives.
+ */
+function normalizeProfile(profile: AiProfile): AiProfile {
+  return {
+    ...profile,
+    modelKind: resolveModelKind(profile.model, profile.modelKind),
+  };
+}
+
 function normalizePreferences(
   preferences: Partial<Preferences> | undefined,
 ): Preferences {
   const merged: Preferences = { ...DEFAULT_PREFERENCES, ...preferences };
-  const profiles = Array.isArray(merged.profiles) ? merged.profiles : [];
+  const profiles = Array.isArray(merged.profiles)
+    ? merged.profiles.map(normalizeProfile)
+    : [];
   const activeProfileId =
     merged.activeProfileId && profiles.some((p) => p.id === merged.activeProfileId)
       ? merged.activeProfileId
@@ -167,6 +184,7 @@ export function createProfile(input: {
   protocol: AiProfile['protocol'];
   baseUrl: string;
   model: string;
+  modelKind: ModelKind;
   customInstructions: string;
 }): AiProfile {
   const now = Date.now();
@@ -177,6 +195,7 @@ export function createProfile(input: {
     protocol: input.protocol,
     baseUrl: input.baseUrl,
     model: input.model,
+    modelKind: input.modelKind,
     customInstructions: input.customInstructions,
     createdAt: now,
     updatedAt: now,

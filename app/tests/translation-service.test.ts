@@ -19,6 +19,7 @@ const profile: AiProfile = {
   protocol: 'openai-chat',
   baseUrl: 'https://api.deepseek.com/v1',
   model: 'deepseek-chat',
+  modelKind: 'general',
   customInstructions: 'Keep technical terms in English.',
   createdAt: 0,
   updatedAt: 0,
@@ -68,6 +69,7 @@ describe('translation prompt', () => {
       selection: 'The quick brown fox',
       paragraph: 'Surrounding context.',
       contextMode: 'paragraph',
+      modelKind: 'general',
       targetLanguage: 'zh-CN',
       customInstructions: 'Formal tone.',
     });
@@ -82,12 +84,28 @@ describe('translation prompt', () => {
     expect(messages[1]).toEqual({ role: 'user', content: 'The quick brown fox' });
   });
 
+  it('drops the paragraph for a translation-only model, keeping the title', () => {
+    const messages = buildTranslationMessages({
+      title: 'Reading with AI',
+      selection: 'The quick brown fox',
+      paragraph: 'Surrounding context.',
+      contextMode: 'paragraph',
+      modelKind: 'translation',
+      targetLanguage: 'zh-CN',
+      customInstructions: '',
+    });
+    expect(messages[0]?.content).toContain('Reading with AI');
+    expect(messages[0]?.content).not.toContain('Surrounding context.');
+    expect(messages[1]).toEqual({ role: 'user', content: 'The quick brown fox' });
+  });
+
   it('omits paragraph context in selection-only mode', () => {
     const messages = buildTranslationMessages({
       title: 'Reading with AI',
       selection: 'The quick brown fox',
       paragraph: 'Surrounding context.',
       contextMode: 'selection',
+      modelKind: 'general',
       targetLanguage: 'en',
       customInstructions: '',
     });
@@ -127,6 +145,21 @@ describe('translateSelection', () => {
     const [selectionSystem, selectionUser] = selectionOnly.calls[0]?.messages ?? [];
     expect(selectionSystem?.content).not.toContain('A paragraph about a quick brown fox');
     expect(selectionUser).toEqual({ role: 'user', content: 'The quick brown fox' });
+
+    // Translation-only profiles keep paragraph mode but send no paragraph.
+    const translationOnly = fakeClient(['ok']);
+    for await (const _ of translateSelection(
+      baseRequest({ profile: { ...profile, modelKind: 'translation' } }),
+      translationOnly.client,
+    )) {
+      // drain
+    }
+    const [translationSystem, translationUser] =
+      translationOnly.calls[0]?.messages ?? [];
+    expect(translationSystem?.content).not.toContain(
+      'A paragraph about a quick brown fox',
+    );
+    expect(translationUser).toEqual({ role: 'user', content: 'The quick brown fox' });
   });
 
   it('rejects over-long selections before calling the provider', async () => {

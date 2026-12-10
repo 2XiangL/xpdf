@@ -10,11 +10,12 @@ import {
   X,
 } from 'lucide-react';
 import { platform } from '@/platform';
-import type { AiProfile, ProviderProtocol } from '@/platform/types';
+import type { AiProfile, ModelKind, ProviderProtocol } from '@/platform/types';
 import { useT, type TFunction } from '@/i18n';
 import { notify } from '@/app/notify';
 import { normalizeTranslationError } from '@/translation/service';
 import { TimeoutError } from '@/providers/errors';
+import { suggestModelKind } from '@/providers/modelKind';
 import { PROTOCOL_OPTIONS, PROVIDER_PRESETS, presetById } from '@/providers/presets';
 import { Button, Field, Select, TextInput } from '@/ui/controls';
 import { createProfile, useSettingsStore } from './store';
@@ -61,17 +62,20 @@ interface FormState {
   protocol: ProviderProtocol;
   baseUrl: string;
   model: string;
+  modelKind: ModelKind;
   customInstructions: string;
 }
 
 function defaultForm(): FormState {
   const preset = PROVIDER_PRESETS[0];
+  const model = preset?.suggestedModel ?? '';
   return {
     name: '',
     presetId: preset?.id ?? 'custom',
     protocol: preset?.protocol ?? 'openai-chat',
     baseUrl: preset?.baseUrl ?? '',
-    model: preset?.suggestedModel ?? '',
+    model,
+    modelKind: suggestModelKind(model),
     customInstructions: '',
   };
 }
@@ -83,6 +87,7 @@ function formFromProfile(profile: AiProfile): FormState {
     protocol: profile.protocol,
     baseUrl: profile.baseUrl,
     model: profile.model,
+    modelKind: profile.modelKind,
     customInstructions: profile.customInstructions,
   };
 }
@@ -123,6 +128,9 @@ function ProfileForm({
   const [form, setForm] = useState<FormState>(() =>
     initial ? formFromProfile(initial) : defaultForm(),
   );
+  // The kind is suggested from the model id until the user picks one; after
+  // that the explicit choice sticks, even when the model field changes.
+  const [kindTouched, setKindTouched] = useState(false);
   const [apiKey, setApiKey] = useState('');
   const [keyHint, setKeyHint] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -146,20 +154,32 @@ function ProfileForm({
     setForm((previous) => ({ ...previous, ...changes }));
   };
 
+  const patchModel = (model: string) => {
+    setForm((previous) => ({
+      ...previous,
+      model,
+      modelKind: kindTouched ? previous.modelKind : suggestModelKind(model),
+    }));
+  };
+
   const applyPreset = (presetId: string) => {
     const preset = presetById(presetId);
     if (!preset) return;
-    setForm((previous) => ({
-      ...previous,
-      presetId,
-      protocol: preset.protocol,
-      baseUrl: preset.baseUrl,
-      model: preset.suggestedModel || previous.model,
-      name:
-        previous.name.trim().length === 0 || previous.name === previous.presetId
-          ? preset.label
-          : previous.name,
-    }));
+    setForm((previous) => {
+      const model = preset.suggestedModel || previous.model;
+      return {
+        ...previous,
+        presetId,
+        protocol: preset.protocol,
+        baseUrl: preset.baseUrl,
+        model,
+        modelKind: kindTouched ? previous.modelKind : suggestModelKind(model),
+        name:
+          previous.name.trim().length === 0 || previous.name === previous.presetId
+            ? preset.label
+            : previous.name,
+      };
+    });
   };
 
   const draftProfile = (): AiProfile => ({
@@ -169,6 +189,7 @@ function ProfileForm({
     protocol: form.protocol,
     baseUrl: form.baseUrl.trim(),
     model: form.model.trim(),
+    modelKind: form.modelKind,
     customInstructions: form.customInstructions,
     createdAt: initial?.createdAt ?? Date.now(),
     updatedAt: Date.now(),
@@ -260,6 +281,7 @@ function ProfileForm({
         protocol: form.protocol,
         baseUrl: form.baseUrl.trim(),
         model: form.model.trim(),
+        modelKind: form.modelKind,
         customInstructions: form.customInstructions,
       });
       if (apiKey.trim()) {
@@ -272,6 +294,7 @@ function ProfileForm({
         protocol: form.protocol,
         baseUrl: form.baseUrl.trim(),
         model: form.model.trim(),
+        modelKind: form.modelKind,
         customInstructions: form.customInstructions,
       });
       addProfile(profile);
@@ -365,7 +388,7 @@ function ProfileForm({
                 <Select
                   value={models.includes(form.model) ? form.model : ''}
                   onChange={(event) => {
-                    if (event.target.value) patch({ model: event.target.value });
+                    if (event.target.value) patchModel(event.target.value);
                   }}
                 >
                   <option value="">{t('settings.ai.modelPick')}</option>
@@ -378,7 +401,7 @@ function ProfileForm({
               ) : null}
               <TextInput
                 value={form.model}
-                onChange={(event) => patch({ model: event.target.value })}
+                onChange={(event) => patchModel(event.target.value)}
                 placeholder={t('settings.ai.modelPlaceholder')}
                 spellCheck={false}
               />
@@ -398,6 +421,26 @@ function ProfileForm({
                   : t('settings.ai.fetchModels')}
               </Button>
             </div>
+          </Field>
+
+          <Field
+            label={t('settings.ai.field.modelKind')}
+            hint={t('settings.ai.modelKind.hint')}
+          >
+            <Select
+              value={form.modelKind}
+              onChange={(event) => {
+                setKindTouched(true);
+                patch({ modelKind: event.target.value as ModelKind });
+              }}
+            >
+              <option value="general">
+                {t('settings.ai.modelKind.general')}
+              </option>
+              <option value="translation">
+                {t('settings.ai.modelKind.translation')}
+              </option>
+            </Select>
           </Field>
 
           <Field
@@ -525,6 +568,9 @@ export function AiSettings() {
                   <span className="truncate text-[11px] text-ink-3">
                     {protocolLabel(t, profile.protocol)} · {hostOf(profile.baseUrl)} ·{' '}
                     {profile.model}
+                    {profile.modelKind === 'translation'
+                      ? ` · ${t('settings.ai.translationOnly')}`
+                      : ''}
                   </span>
                 </div>
                 {!active ? (

@@ -16,6 +16,7 @@ const profile: AiProfile = {
   protocol: 'openai-chat',
   baseUrl: 'https://api.deepseek.com/v1',
   model: 'deepseek-chat',
+  modelKind: 'general',
   customInstructions: 'Keep technical terms in English.',
   createdAt: 0,
   updatedAt: 0,

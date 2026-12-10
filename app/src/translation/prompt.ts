@@ -1,4 +1,9 @@
-import type { ChatMessage, ContextMode, TargetLanguage } from '@/platform/types';
+import type {
+  ChatMessage,
+  ContextMode,
+  ModelKind,
+  TargetLanguage,
+} from '@/platform/types';
 import { truncateAtSentence } from './text-utils';
 
 export const MAX_SELECTION_CHARS = 4000;
@@ -18,6 +23,7 @@ export interface PromptInput {
   selection: string;
   paragraph: string | null;
   contextMode: ContextMode;
+  modelKind: ModelKind;
   targetLanguage: TargetLanguage;
   customInstructions: string;
 }
@@ -43,7 +49,14 @@ export function buildTranslationMessages(input: PromptInput): ChatMessage[] {
   // paragraph alongside the translation. The user message therefore carries the
   // selection and nothing else.
   const background = [`Document title (background only, never translate): ${input.title}`];
-  if (input.contextMode === 'paragraph' && input.paragraph) {
+  // Translation-only models translate every source-like passage in the request,
+  // system message included, so for those profiles paragraph mode falls back to
+  // the selection alone rather than returning the paragraph with the result.
+  if (
+    input.contextMode === 'paragraph' &&
+    input.modelKind === 'general' &&
+    input.paragraph
+  ) {
     background.push(
       `Surrounding paragraph (background only, never translate):\n${truncateAtSentence(input.paragraph, MAX_CONTEXT_CHARS)}`,
     );

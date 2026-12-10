@@ -52,6 +52,12 @@ export interface WindowControls {
 export type UiLanguage = 'zh-CN' | 'en';
 export type TargetLanguage = 'zh-CN' | 'en';
 export type ContextMode = 'paragraph' | 'selection';
+/**
+ * Translation-only models (Hunyuan-MT, Qwen-MT, NLLB, …) translate every
+ * source-like passage in the request instead of following instructions, so a
+ * paragraph sent as context is translated and returned with the result.
+ */
+export type ModelKind = 'general' | 'translation';
 export type ProviderProtocol =
   | 'openai-chat'
   | 'openai-responses'
@@ -64,6 +70,8 @@ export interface AiProfile {
   protocol: ProviderProtocol;
   baseUrl: string;
   model: string;
+  /** How the model treats context; suggested from the model id, user-editable. */
+  modelKind: ModelKind;
   customInstructions: string;
   createdAt: number;
   updatedAt: number;

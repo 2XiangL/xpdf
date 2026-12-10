@@ -15,6 +15,7 @@ const profile = (overrides: Partial<AiProfile> = {}): AiProfile => ({
   protocol: 'openai-chat',
   baseUrl: 'https://api.example.com/v1',
   model: 'test-model',
+  modelKind: 'general',
   customInstructions: '',
   createdAt: 0,
   updatedAt: 0,
