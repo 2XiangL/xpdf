@@ -25,7 +25,7 @@ export interface PromptInput {
 export function buildTranslationMessages(input: PromptInput): ChatMessage[] {
   const language = targetLanguageLabel(input.targetLanguage);
   const instructions = input.customInstructions.trim();
-  const system = [
+  const systemInstruction = [
     'You are a translation engine inside a PDF reader.',
     `Translate the user's text into ${language}.`,
     'Output only the translation. Preserve paragraph breaks. Do not add explanations, notes, quotes, or prefixes.',
@@ -35,17 +35,22 @@ export function buildTranslationMessages(input: PromptInput): ChatMessage[] {
     .filter(Boolean)
     .join(' ');
 
-  const parts: string[] = [];
-  parts.push(`Document title (context only, do not translate): ${input.title}`);
+  // The document title and surrounding paragraph are background that helps with
+  // terminology, pronouns and continuity, but only the selected text may be
+  // translated. They go in the system message because translation-specialised
+  // models (e.g. Hunyuan-MT) translate the entire user message and ignore
+  // "context only, do not translate" labels placed there, returning the
+  // paragraph alongside the translation. The user message therefore carries the
+  // selection and nothing else.
+  const background = [`Document title (background only, never translate): ${input.title}`];
   if (input.contextMode === 'paragraph' && input.paragraph) {
-    parts.push(
-      `Surrounding paragraph (context only, do not translate):\n${truncateAtSentence(input.paragraph, MAX_CONTEXT_CHARS)}`,
+    background.push(
+      `Surrounding paragraph (background only, never translate):\n${truncateAtSentence(input.paragraph, MAX_CONTEXT_CHARS)}`,
     );
   }
-  parts.push(`Text to translate:\n${input.selection}`);
 
   return [
-    { role: 'system', content: system },
-    { role: 'user', content: parts.join('\n\n') },
+    { role: 'system', content: `${systemInstruction}\n\n${background.join('\n\n')}` },
+    { role: 'user', content: input.selection },
   ];
 }
